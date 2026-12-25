@@ -324,7 +324,7 @@ export default function TabletVote({ state, refreshState }) {
     }, {});
 
     return (
-      <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#f8f1e7_0%,_#eef1f5_55%,_#e5e9f0_100%)] px-4 py-6 md:py-10">
+      <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#fffdf7_0%,_#f7f1e3_55%,_#ede3cd_100%)] px-4 py-6 md:py-10">
         <div className="max-w-4xl mx-auto">
           <div className="bg-white rounded-3xl shadow-2xl overflow-hidden border border-amber-200/80">
             {/* Header Quốc huy & Tên HĐND chuẩn trang trọng */}
@@ -481,7 +481,7 @@ export default function TabletVote({ state, refreshState }) {
     : 0;
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#f6f0e6_0%,_#eef1f5_55%,_#e4e8ef_100%)] flex flex-col justify-between pb-6">
+    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#fffdf7_0%,_#f7f1e3_55%,_#ede3cd_100%)] flex flex-col justify-between pb-6">
       {/* Thanh Header Trang Trọng Đồng Bộ Màn Hình LED */}
       <header className="bg-gradient-to-r from-[#740c14] via-[#92141e] to-[#740c14] text-white border-b-2 border-amber-400 shadow-lg sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
@@ -543,11 +543,11 @@ export default function TabletVote({ state, refreshState }) {
         {/* NỘI DUNG CHỈ TIÊU BIỂU QUYẾT */}
         {currentAgenda ? (
           <div className="bg-white rounded-3xl shadow-xl border border-amber-200/80 overflow-hidden mb-6">
-            <div className="bg-gradient-to-r from-[#0f172a] via-[#17223b] to-[#0f172a] text-white px-5 py-3.5 flex items-center justify-between border-b-2 border-amber-400">
-              <span className="font-black text-xs uppercase tracking-wider text-slate-950 bg-gradient-to-r from-amber-300 to-yellow-400 px-3.5 py-1 rounded-full shadow-sm">
+            <div className="bg-gradient-to-r from-[#8b111a] via-[#a61922] to-[#8b111a] text-white px-5 py-3.5 flex items-center justify-between border-b-2 border-amber-400">
+              <span className="font-black text-xs uppercase tracking-wider text-[#6b0d14] bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-200 px-3.5 py-1 rounded-full shadow-sm">
                 Chỉ tiêu số {String(currentAgenda.order_num || 1).padStart(2, '0')}
               </span>
-              <span className="font-bold text-xs text-amber-200 tracking-wide font-mono">
+              <span className="font-bold text-xs text-amber-100 tracking-wide font-mono">
                 {currentAgenda.code}
               </span>
             </div>
@@ -569,11 +569,11 @@ export default function TabletVote({ state, refreshState }) {
             </div>
 
             <div className="p-5 md:p-7">
-              <h2 className="text-lg md:text-2xl font-black text-slate-900 leading-snug mb-3">
+              <h2 className="text-lg md:text-2xl font-black text-[#6b0d14] leading-snug mb-3">
                 {currentAgenda.title}
               </h2>
               {currentAgenda.description && (
-                <p className="text-sm text-slate-600 bg-slate-50/90 p-3.5 rounded-2xl border border-slate-200/80 leading-relaxed">
+                <p className="text-sm text-slate-700 bg-[#fcf9f2] p-3.5 rounded-2xl border border-amber-200/70 leading-relaxed">
                   {currentAgenda.description}
                 </p>
               )}
@@ -590,8 +590,8 @@ export default function TabletVote({ state, refreshState }) {
                       isCriticalTime
                         ? 'bg-red-600 text-white border-red-700 animate-pulse'
                         : isUrgentTime
-                        ? 'bg-amber-100 text-amber-900 border-amber-300'
-                        : 'bg-slate-900 text-amber-300 border-slate-800'
+                        ? 'bg-amber-100 text-amber-900 border-amber-400'
+                        : 'bg-[#fcf5e3] text-[#8b111a] border-amber-300'
                     }`}>
                       <Clock className="w-4 h-4 shrink-0" />
                       <span>{safeRemaining}s</span>
@@ -737,7 +737,7 @@ export default function TabletVote({ state, refreshState }) {
                   <span className="text-xs font-medium mt-1">
                     (Chưa có ý kiến)
                   </span>
-                  <span className={`mt-3 h-7 inline-flex items-center text-xs bg-slate-900 text-amber-200 font-extrabold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
+                  <span className={`mt-3 h-7 inline-flex items-center text-xs bg-white text-amber-800 font-extrabold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
                     myVote === 'neutral' ? 'opacity-100' : 'opacity-0 pointer-events-none'
                   }`}>
                     ✓ Đã chọn phương án này
