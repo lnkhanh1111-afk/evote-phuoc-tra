@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { socket, API_URL } from '../socket';
-import { CheckCircle2, XCircle, HelpCircle, LogOut, Clock, ShieldCheck, AlertCircle, Wifi } from 'lucide-react';
+import { CheckCircle2, XCircle, HelpCircle, LogOut, Clock, ShieldCheck, AlertCircle, Wifi, Volume2, VolumeX } from 'lucide-react';
 import NationalEmblem from './NationalEmblem';
 import NationalFlag from './NationalFlag';
 import { sounds } from '../utils/sound';
@@ -21,7 +21,15 @@ export default function TabletVote({ state, refreshState }) {
   const [pinError, setPinError] = useState('');
   const [showPinModal, setShowPinModal] = useState(false);
   const [candidateDelegate, setCandidateDelegate] = useState(null);
-  const [hasNotifiedVoting, setHasNotifiedVoting] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('evote_sound_enabled') !== 'false';
+    }
+    return true;
+  });
+  const prevVotingStatusRef = useRef(state.voting_status);
+  const prevVotingKeyRef = useRef('');
+  const lastCountdownTickRef = useRef(null);
 
   const delegates = state.delegates || [];
 
@@ -115,18 +123,81 @@ export default function TabletVote({ state, refreshState }) {
     }
   }, [votingStatus, refreshState]);
 
-  // Rung máy tính bảng và phát chuông báo khi có phiên biểu quyết mới mở ra
+  const globalAudioEnabled = state.configs?.audio_chime !== false;
+  const effectiveSoundEnabled = soundEnabled && globalAudioEnabled;
+
+  // Mở khóa âm thanh trên iPad / Android sau lần chạm đầu tiên & đồng bộ trạng thái bật/tắt loa
   useEffect(() => {
-    if (votingStatus === 'voting' && !hasNotifiedVoting) {
-      if ('vibrate' in navigator) {
-        try { navigator.vibrate([200, 100, 200]); } catch (e) {}
-      }
-      sounds.playStartVoting();
-      setHasNotifiedVoting(true);
-    } else if (votingStatus !== 'voting') {
-      setHasNotifiedVoting(false);
+    sounds.bindAutoUnlock();
+  }, []);
+
+  useEffect(() => {
+    sounds.setEnabled(effectiveSoundEnabled);
+  }, [effectiveSoundEnabled]);
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    localStorage.setItem('evote_sound_enabled', String(next));
+    sounds.setEnabled(next && globalAudioEnabled);
+    if (next && globalAudioEnabled) {
+      sounds.unlock();
+      sounds.playTestChime();
     }
-  }, [votingStatus, hasNotifiedVoting]);
+  };
+
+  // Rung máy tính bảng và phát nhạc chuông báo khi mở / khóa biểu quyết
+  useEffect(() => {
+    const prevStatus = prevVotingStatusRef.current;
+    const votingKey = votingStatus === 'voting' ? `${currentAgenda?.id || 'none'}` : '';
+
+    if (votingStatus === 'voting' && votingKey && prevVotingKeyRef.current !== votingKey) {
+      prevVotingKeyRef.current = votingKey;
+      lastCountdownTickRef.current = null;
+      if (currentDelegate?.is_present) {
+        if ('vibrate' in navigator) {
+          try { navigator.vibrate([200, 100, 200]); } catch (e) {}
+        }
+        sounds.playStartVoting();
+      }
+    } else if (votingStatus !== 'voting') {
+      prevVotingKeyRef.current = '';
+      lastCountdownTickRef.current = null;
+      if (prevStatus === 'voting' && votingStatus === 'locked') {
+        sounds.playVotingLocked();
+      }
+    }
+
+    prevVotingStatusRef.current = votingStatus;
+  }, [votingStatus, currentAgenda?.id, currentDelegate?.is_present]);
+
+  // Nhạc nhắc định kỳ mỗi 10 giây khi đang biểu quyết mà đại biểu có mặt chưa bấm chọn
+  useEffect(() => {
+    if (votingStatus !== 'voting' || !currentDelegate?.is_present || myVote || !effectiveSoundEnabled) {
+      return;
+    }
+    const reminderInterval = setInterval(() => {
+      sounds.playVotingReminder();
+    }, 10000);
+    return () => clearInterval(reminderInterval);
+  }, [votingStatus, currentDelegate?.is_present, myVote, effectiveSoundEnabled]);
+
+  // Tiếng tíc nhắc 5 giây cuối khi đại biểu có mặt chưa bấm biểu quyết
+  useEffect(() => {
+    if (
+      votingStatus === 'voting' &&
+      currentDelegate?.is_present &&
+      !myVote &&
+      effectiveSoundEnabled &&
+      typeof timeRemaining === 'number' &&
+      timeRemaining > 0 &&
+      timeRemaining <= 5 &&
+      lastCountdownTickRef.current !== timeRemaining
+    ) {
+      lastCountdownTickRef.current = timeRemaining;
+      sounds.playCountdownTick(timeRemaining);
+    }
+  }, [votingStatus, timeRemaining, currentDelegate?.is_present, myVote, effectiveSoundEnabled]);
 
   // Lắng nghe phản hồi lỗi biểu quyết từ máy chủ
   useEffect(() => {
@@ -188,6 +259,10 @@ export default function TabletVote({ state, refreshState }) {
     }
     if (!selectedDelegateId || !currentDelegate) {
       alert('Vui lòng chọn đại biểu trước khi biểu quyết!');
+      return;
+    }
+    if (!currentDelegate.is_present) {
+      alert('Quý đại biểu đang ở trạng thái Vắng mặt nên không thể biểu quyết! Vui lòng liên hệ Thư ký để điểm danh lại.');
       return;
     }
     const agendaId = currentAgenda?.id;
@@ -394,6 +469,20 @@ export default function TabletVote({ state, refreshState }) {
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
+              onClick={handleToggleSound}
+              title={effectiveSoundEnabled ? 'Âm báo đang bật (nhấn để tắt)' : (globalAudioEnabled ? 'Âm báo đang tắt (nhấn để bật & thử chuông)' : 'Thư ký đã tắt âm báo toàn hội trường')}
+              className={`flex items-center gap-1.5 text-xs px-3 py-2 rounded-xl transition border font-medium ${
+                effectiveSoundEnabled
+                  ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
+                  : 'text-slate-500 bg-slate-100 hover:bg-slate-200 border-slate-200'
+              }`}
+            >
+              {effectiveSoundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{effectiveSoundEnabled ? 'Âm báo' : 'Tắt tiếng'}</span>
+            </button>
+
+            <button
               onClick={handleLogout}
               title="Đổi đại biểu sử dụng máy này"
               className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-red-700 bg-slate-100 hover:bg-red-50 px-3 py-2 rounded-xl transition border border-slate-200 font-medium"
@@ -499,6 +588,19 @@ export default function TabletVote({ state, refreshState }) {
 
         {/* 3 NÚT BIỂU QUYẾT KHỔNG LỒ DÀNH RIÊNG CHO MÁY TÍNH BẢNG */}
         {votingStatus === 'voting' ? (
+          !currentDelegate.is_present ? (
+            <div className="bg-rose-50 border-2 border-rose-300 rounded-3xl p-8 text-center shadow-sm space-y-3">
+              <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mx-auto">
+                <AlertCircle className="w-9 h-9" />
+              </div>
+              <h3 className="text-lg font-black text-rose-800 uppercase">
+                Đại biểu đang được đánh dấu Vắng mặt
+              </h3>
+              <p className="text-sm text-rose-700 max-w-md mx-auto leading-relaxed">
+                Hệ thống tạm khóa quyền biểu quyết khi Quý đại biểu ở trạng thái <b>Vắng mặt</b>. Vui lòng liên hệ Thư ký kỳ họp để điểm danh <b>Có mặt</b> lại trước khi tham gia biểu quyết.
+              </p>
+            </div>
+          ) : (
           <div className="space-y-4">
             <p className="text-center text-xs font-bold uppercase tracking-wider text-slate-500">
               Chạm vào 1 trong 3 phương án dưới đây để biểu quyết:
@@ -584,6 +686,7 @@ export default function TabletVote({ state, refreshState }) {
               </div>
             )}
           </div>
+          )
         ) : (
           <div className="bg-white rounded-3xl p-6 border border-slate-200 text-center shadow-sm">
             {votingStatus === 'idle' && (

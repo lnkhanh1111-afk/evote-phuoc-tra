@@ -3,10 +3,11 @@ import { socket, API_URL } from '../socket';
 import {
   Play, Square, Plus, RotateCcw, Eye, Sparkles, Users, CheckCircle,
   XCircle, Clock, FileText, Check, Settings, Shield, PlusCircle, Trash2, Edit3, Printer, Tv, Tablet,
-  Download, Upload
+  Download, Upload, Volume2, VolumeX, BellRing
 } from 'lucide-react';
 import NationalEmblem from './NationalEmblem';
 import NationalFlag from './NationalFlag';
+import { sounds } from '../utils/sound';
 
 export default function AdminDashboard({ state, refreshState }) {
   const [activeTab, setActiveTab] = useState('controller'); // 'controller' | 'agendas' | 'delegates' | 'report'
@@ -467,6 +468,35 @@ export default function AdminDashboard({ state, refreshState }) {
   const presentCount = delegates.filter(d => d.is_present).length;
   const absentCount = Math.max(0, totalDelegatesCount - presentCount);
   const onlineCount = delegates.filter(d => d.is_online).length;
+  const audioChimeEnabled = state.configs?.audio_chime !== false;
+
+  const handleToggleGlobalAudio = async () => {
+    const nextVal = !audioChimeEnabled;
+    try {
+      const res = await fetch(`${API_URL}/api/configs`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audio_chime: nextVal })
+      });
+      if (!res.ok) return;
+    } catch (e) {
+      socket.emit('admin_update_config', { audio_chime: nextVal });
+    }
+    sounds.setEnabled(nextVal);
+    if (nextVal) {
+      sounds.unlock();
+      sounds.playTestChime();
+    }
+    if (refreshState) refreshState();
+  };
+
+  const handleTestBell = () => {
+    const prev = sounds.enabled;
+    sounds.setEnabled(true);
+    sounds.unlock();
+    sounds.playStartVoting();
+    setTimeout(() => sounds.setEnabled(prev), 2500);
+  };
 
   return (
     <div className="min-h-screen bg-slate-100 p-4 md:p-6 font-sans">
@@ -542,6 +572,30 @@ export default function AdminDashboard({ state, refreshState }) {
               <Tablet className="w-3.5 h-3.5 text-emerald-600" />
               <span>Giao Diện ĐB</span>
             </a>
+
+            <button
+              type="button"
+              onClick={handleToggleGlobalAudio}
+              title="Bật hoặc tắt nhạc chuông báo biểu quyết trên tất cả Tablet đại biểu và màn hình LED"
+              className={`flex items-center gap-1.5 text-xs px-3 py-2.5 rounded-xl transition border font-bold shadow-sm ${
+                audioChimeEnabled
+                  ? 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-emerald-300'
+                  : 'text-slate-600 bg-slate-100 hover:bg-slate-200 border-slate-300'
+              }`}
+            >
+              {audioChimeEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-600" /> : <VolumeX className="w-3.5 h-3.5 text-slate-500" />}
+              <span>{audioChimeEnabled ? 'Âm báo: BẬT' : 'Âm báo: TẮT'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleTestBell}
+              title="Phát thử nhạc chuông báo bắt đầu biểu quyết để kiểm tra loa"
+              className="flex items-center gap-1.5 text-xs text-amber-800 hover:text-white bg-amber-50 hover:bg-amber-600 px-3 py-2.5 rounded-xl transition border border-amber-300 font-bold shadow-sm"
+            >
+              <BellRing className="w-3.5 h-3.5" />
+              <span>Thử chuông</span>
+            </button>
 
             <button
               onClick={handleSimulateVotes}
@@ -912,7 +966,7 @@ export default function AdminDashboard({ state, refreshState }) {
                       <p className="font-bold text-[11px] truncate">{d.name}</p>
                       <div className="mt-1 text-[10px] font-semibold">
                         {!d.is_present ? (
-                          <span className="text-slate-400">Vắng</span>
+                          <span className="text-rose-500">{d.is_online ? 'Vắng • Online' : 'Vắng mặt'}</span>
                         ) : d.has_voted ? (
                           <span className="text-emerald-700">Đã biểu quyết</span>
                         ) : (

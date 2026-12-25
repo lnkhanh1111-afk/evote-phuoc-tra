@@ -540,14 +540,15 @@ app.post('/api/vote', (req, res) => {
     return res.status(404).json({ error: 'Không tìm thấy thông tin đại biểu!' });
   }
 
+  if (!delegate.is_present) {
+    return res.status(403).json({ error: 'Đại biểu đang ở trạng thái Vắng mặt nên không thể biểu quyết! Vui lòng liên hệ Thư ký để điểm danh lại.' });
+  }
+
   const targetAgendaId = agendaId || session.active_agenda_id;
   if (!targetAgendaId || !Database.getAgendaById(targetAgendaId)) {
     return res.status(400).json({ error: 'Không xác định được chỉ tiêu cần biểu quyết!' });
   }
 
-  if (!delegate.is_present) {
-    Database.updateDelegate(delegateId, { is_present: true });
-  }
   const vote = Database.castVote(targetAgendaId, delegateId, choice);
   console.log(`[Vote REST] Đại biểu ${delegateId} đã chọn ${choice} cho ${targetAgendaId}`);
   broadcastFullState();
@@ -689,14 +690,13 @@ io.on('connection', (socket) => {
       return socket.emit('vote_error', { message: 'Không tìm thấy thông tin đại biểu!' });
     }
 
+    if (!delegate.is_present) {
+      return socket.emit('vote_error', { message: 'Đại biểu đang ở trạng thái Vắng mặt nên không thể biểu quyết! Vui lòng liên hệ Thư ký để điểm danh lại.' });
+    }
+
     const targetAgendaId = agendaId || session.active_agenda_id;
     if (!targetAgendaId || !Database.getAgendaById(targetAgendaId)) {
       return socket.emit('vote_error', { message: 'Chưa có chỉ tiêu nào được mở biểu quyết!' });
-    }
-
-    // Đảm bảo đại biểu đang bỏ phiếu được xác nhận có mặt
-    if (!delegate.is_present) {
-      Database.updateDelegate(delegateId, { is_present: true });
     }
 
     const vote = Database.castVote(targetAgendaId, delegateId, choice);

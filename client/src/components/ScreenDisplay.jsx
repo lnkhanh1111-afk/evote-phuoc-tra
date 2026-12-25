@@ -1,11 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import confetti from 'canvas-confetti';
-import { Maximize2, Minimize2, CheckCircle2, XCircle, HelpCircle, Users, Award, Shield, Check, Clock } from 'lucide-react';
+import { Maximize2, Minimize2, CheckCircle2, XCircle, HelpCircle, Users, Award, Shield, Check, Volume2, VolumeX } from 'lucide-react';
 import NationalEmblem from './NationalEmblem';
 import NationalFlag from './NationalFlag';
+import { sounds } from '../utils/sound';
 
 export default function ScreenDisplay({ state }) {
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('evote_screen_sound_enabled') !== 'false';
+    }
+    return true;
+  });
+  const prevVotingStatusRef = useRef(state.voting_status);
+  const prevVotingKeyRef = useRef('');
+  const prevPublishedKeyRef = useRef('');
+  const lastCountdownTickRef = useRef(null);
 
   const session = state.session;
   const currentAgenda = state.currentAgenda;
@@ -13,6 +24,69 @@ export default function ScreenDisplay({ state }) {
   const allResults = state.allResults || [];
   const votingStatus = state.voting_status; // 'idle' | 'voting' | 'locked' | 'published'
   const timeRemaining = state.time_remaining;
+  const globalAudioEnabled = state.configs?.audio_chime !== false;
+  const effectiveSoundEnabled = soundEnabled && globalAudioEnabled;
+
+  useEffect(() => {
+    sounds.bindAutoUnlock();
+  }, []);
+
+  useEffect(() => {
+    sounds.setEnabled(effectiveSoundEnabled);
+  }, [effectiveSoundEnabled]);
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    localStorage.setItem('evote_screen_sound_enabled', String(next));
+    sounds.setEnabled(next && globalAudioEnabled);
+    if (next && globalAudioEnabled) {
+      sounds.unlock();
+      sounds.playTestChime();
+    }
+  };
+
+  // Nhạc báo hội trường khi bắt đầu / khóa / công bố kết quả biểu quyết
+  useEffect(() => {
+    const prevStatus = prevVotingStatusRef.current;
+    const votingKey = votingStatus === 'voting' ? `${currentAgenda?.id || 'none'}` : '';
+    const publishedKey = votingStatus === 'published' ? `${results?.agenda?.id || currentAgenda?.id || 'none'}` : '';
+
+    if (votingStatus === 'voting' && votingKey && prevVotingKeyRef.current !== votingKey) {
+      prevVotingKeyRef.current = votingKey;
+      prevPublishedKeyRef.current = '';
+      lastCountdownTickRef.current = null;
+      sounds.playStartVoting();
+    } else if (votingStatus !== 'voting') {
+      prevVotingKeyRef.current = '';
+      lastCountdownTickRef.current = null;
+      if (prevStatus === 'voting' && votingStatus === 'locked') {
+        sounds.playVotingLocked();
+      }
+    }
+
+    if (votingStatus === 'published' && publishedKey && prevPublishedKeyRef.current !== publishedKey) {
+      prevPublishedKeyRef.current = publishedKey;
+      sounds.playResultPublished(Boolean(results?.is_passed));
+    }
+
+    prevVotingStatusRef.current = votingStatus;
+  }, [votingStatus, currentAgenda?.id, results?.agenda?.id, results?.is_passed]);
+
+  // Tiếng tíc nhắc 5 giây cuối trên loa hội trường
+  useEffect(() => {
+    if (
+      votingStatus === 'voting' &&
+      effectiveSoundEnabled &&
+      typeof timeRemaining === 'number' &&
+      timeRemaining > 0 &&
+      timeRemaining <= 5 &&
+      lastCountdownTickRef.current !== timeRemaining
+    ) {
+      lastCountdownTickRef.current = timeRemaining;
+      sounds.playCountdownTick(timeRemaining);
+    }
+  }, [votingStatus, timeRemaining, effectiveSoundEnabled]);
 
   // Hiệu ứng pháo hoa khi công bố kết quả và Nghị quyết được thông qua
   useEffect(() => {
@@ -39,7 +113,7 @@ export default function ScreenDisplay({ state }) {
   const presentDelegates = delegates.length > 0 ? presentCount : (results?.present_delegates ?? totalDelegates);
   const absentDelegates = Math.max(0, totalDelegates - presentDelegates);
   const totalVoted = results?.total_voted || 0;
-  const voteProgressPercent = presentDelegates > 0 ? Math.round((totalVoted / presentDelegates) * 100) : 0;
+  const voteProgressPercent = presentDelegates > 0 ? Math.min(100, Math.round((totalVoted / presentDelegates) * 100)) : 0;
   const delegateStatusList = results?.delegate_status_list || delegates.map(d => ({
     id: d.id,
     seat_number: d.seat_number,
@@ -73,8 +147,22 @@ export default function ScreenDisplay({ state }) {
             </div>
           </div>
 
-          {/* Nút Toàn màn hình & Tình trạng phiên */}
+          {/* Nút Âm báo, Toàn màn hình & Tình trạng phiên */}
           <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              className={`flex items-center gap-1.5 px-3 py-2.5 rounded-xl transition border shadow text-xs font-bold ${
+                effectiveSoundEnabled
+                  ? 'bg-emerald-900/70 hover:bg-emerald-800 text-emerald-300 border-emerald-600/60'
+                  : 'bg-slate-800/90 hover:bg-slate-700 text-slate-400 border-slate-700'
+              }`}
+              title={effectiveSoundEnabled ? 'Âm báo hội trường đang bật (nhấn để tắt)' : (globalAudioEnabled ? 'Nhấn để bật & mở khóa loa hội trường' : 'Thư ký đã tắt âm báo toàn hội trường')}
+            >
+              {effectiveSoundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              <span className="hidden sm:inline">{effectiveSoundEnabled ? 'Âm báo bật' : 'Tắt tiếng'}</span>
+            </button>
+
             <button
               onClick={toggleFullscreen}
               className="p-2.5 bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl transition border border-slate-700 shadow"
@@ -179,24 +267,26 @@ export default function ScreenDisplay({ state }) {
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
                       {delegateStatusList.map((del) => {
-                        const voted = del.has_voted;
+                        const isAbsent = !del.is_present;
+                        const voted = del.is_present && del.has_voted;
                         return (
                           <div
                             key={del.id}
-                            title={`${del.seat_number} - ${del.name}: ${voted ? 'Đã bỏ phiếu' : 'Chưa bỏ phiếu'}`}
+                            title={`${del.seat_number} - ${del.name}: ${isAbsent ? 'Vắng mặt' : (voted ? 'Đã bỏ phiếu' : 'Chưa bỏ phiếu')}`}
                             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
-                              voted
+                              isAbsent
+                                ? 'bg-rose-950/40 border-rose-800 text-rose-400/70'
+                                : voted
                                 ? 'bg-emerald-950/80 border-emerald-500 text-emerald-300 ring-1 ring-emerald-500/40'
-                                : del.is_present
-                                ? 'bg-slate-900 border-slate-700 text-slate-400'
-                                : 'bg-rose-950/40 border-rose-800 text-rose-400/60'
+                                : 'bg-slate-900 border-slate-700 text-slate-400'
                             }`}
                           >
                             <span className="w-2 h-2 rounded-full shrink-0" style={{
-                              backgroundColor: voted ? '#10B981' : (del.is_present ? '#F59E0B' : '#EF4444')
+                              backgroundColor: isAbsent ? '#EF4444' : (voted ? '#10B981' : '#F59E0B')
                             }}></span>
                             <span className="font-mono font-bold">{del.seat_number}</span>
                             <span className="hidden sm:inline text-[11px] truncate max-w-[90px]">{del.name.split(' ').slice(-1)[0]}</span>
+                            {isAbsent && <span className="text-[10px] font-bold text-rose-400">(Vắng)</span>}
                           </div>
                         );
                       })}

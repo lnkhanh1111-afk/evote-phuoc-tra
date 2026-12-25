@@ -1228,11 +1228,12 @@ class Database {
       };
     }
 
-    // Lọc chỉ giữ phiếu hợp lệ của đại biểu thuộc kỳ họp & khử trùng theo delegate_id
-    const delegateIdSet = new Set(delegates.map(d => d.id));
+    // Lọc chỉ giữ phiếu hợp lệ của đại biểu ĐANG CÓ MẶT thuộc kỳ họp & khử trùng theo delegate_id
+    // Đảm bảo khi Admin đánh dấu một đại biểu Vắng mặt, phiếu cũ của người đó không bị tính trùng/vượt quá số ĐB có mặt
+    const presentDelegateIdSet = new Set(delegates.filter(d => d.is_present).map(d => d.id));
     const voteMap = new Map();
     votes.forEach(v => {
-      if (delegateIdSet.has(v.delegate_id)) {
+      if (presentDelegateIdSet.has(v.delegate_id)) {
         voteMap.set(v.delegate_id, v);
       }
     });
@@ -1249,7 +1250,7 @@ class Database {
     });
 
     const totalVoted = validVotes.length;
-    const notVotedCount = delegates.filter(d => d.is_present && !voteMap.has(d.id)).length;
+    const notVotedCount = Math.max(0, presentDelegates - totalVoted);
 
     // Tỷ lệ phần trăm tính trên số ĐB có mặt
     const agreePercentPresent = presentDelegates > 0 ? ((agreeCount / presentDelegates) * 100).toFixed(1) : "0.0";
@@ -1267,9 +1268,9 @@ class Database {
         : (agreeCount > totalDelegates * requiredRatio)
     );
 
-    // Chi tiết từng đại biểu và trạng thái biểu quyết
+    // Chi tiết từng đại biểu và trạng thái biểu quyết (đại biểu vắng mặt luôn hiển thị has_voted: false)
     const delegateVotingStatus = delegates.map(d => {
-      const voteItem = voteMap.get(d.id);
+      const voteItem = d.is_present ? voteMap.get(d.id) : null;
       return {
         id: d.id,
         seat_number: d.seat_number,
