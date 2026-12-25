@@ -4,4 +4,5 @@ server/node_modules/
 dist/
 client/dist/
 .env
+server/data/cloud_config.json
 *.log

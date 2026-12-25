@@ -35,9 +35,11 @@ export default function TabletVote({ state, refreshState }) {
         if (hashMatch) seatParam = hashMatch[1];
       }
       if (seatParam) {
-        const cleanNum = seatParam.replace(/\D/g, '');
-        const targetSeat = cleanNum ? `ĐB-${cleanNum.padStart(2, '0')}` : seatParam.toUpperCase();
-        const matched = delegates.find(d => d.seat_number.toUpperCase() === targetSeat.toUpperCase() || d.seat_number === seatParam);
+        let decodedSeat = seatParam;
+        try { decodedSeat = decodeURIComponent(seatParam); } catch (e) {}
+        const cleanNum = decodedSeat.replace(/\D/g, '');
+        const targetSeat = cleanNum ? `ĐB-${cleanNum.padStart(2, '0')}` : decodedSeat.toUpperCase();
+        const matched = delegates.find(d => d.seat_number.toUpperCase() === targetSeat.toUpperCase() || d.seat_number === decodedSeat);
         if (matched) {
           loginAs(matched.id);
         }
@@ -46,6 +48,15 @@ export default function TabletVote({ state, refreshState }) {
   }, [delegates, selectedDelegateId]);
 
   const currentDelegate = delegates.find(d => d.id === selectedDelegateId);
+
+  // Nếu đại biểu đã lưu trong localStorage không còn tồn tại trong danh sách, xóa khỏi máy để tránh lỗi 404 lặp lại
+  useEffect(() => {
+    if (selectedDelegateId && delegates.length > 0 && !currentDelegate) {
+      localStorage.removeItem('evote_delegate_id');
+      setSelectedDelegateId('');
+      setMyVote(null);
+    }
+  }, [delegates, selectedDelegateId, currentDelegate]);
   const currentAgenda = state.currentAgenda;
   const votingStatus = state.voting_status; // 'idle' | 'voting' | 'locked' | 'published'
   const timeRemaining = state.time_remaining;
@@ -62,36 +73,37 @@ export default function TabletVote({ state, refreshState }) {
     }
   }, [state.results, selectedDelegateId, currentAgenda?.id]);
 
-  // Đăng nhập socket & tự động phục hồi kết nối online khi socket connect lại
+  // Đăng ký socket online khi đại biểu hợp lệ & tự động duy trì kết nối khi socket reconnect (KHÔNG ghi đè điểm danh thủ công)
   useEffect(() => {
+    if (!currentDelegate) return;
+
     const handleConnect = () => {
-      if (selectedDelegateId) {
-        socket.emit('delegate_login', { delegateId: selectedDelegateId });
-        fetch(`${API_URL}/api/delegates/${selectedDelegateId}/login`, { method: 'POST' }).catch(() => {});
-      }
+      socket.emit('delegate_heartbeat', { delegateId: currentDelegate.id });
     };
 
     socket.on('connect', handleConnect);
-    if (selectedDelegateId) {
+    if (socket.connected) {
       handleConnect();
     }
 
     return () => {
       socket.off('connect', handleConnect);
     };
-  }, [selectedDelegateId]);
+  }, [currentDelegate?.id]);
 
   // Heartbeat duy trì trạng thái online liên tục từ tablet (mỗi 8 giây)
   useEffect(() => {
-    if (!selectedDelegateId) return;
+    if (!currentDelegate) return;
+    const delId = currentDelegate.id;
     const heartbeatTimer = setInterval(() => {
       if (socket.connected) {
-        socket.emit('delegate_heartbeat', { delegateId: selectedDelegateId });
+        socket.emit('delegate_heartbeat', { delegateId: delId });
+      } else {
+        fetch(`${API_URL}/api/delegates/${delId}/heartbeat`, { method: 'POST' }).catch(() => {});
       }
-      fetch(`${API_URL}/api/delegates/${selectedDelegateId}/heartbeat`, { method: 'POST' }).catch(() => {});
     }, 8000);
     return () => clearInterval(heartbeatTimer);
-  }, [selectedDelegateId]);
+  }, [currentDelegate?.id]);
 
   // Thăm dò đồng bộ liên tục khi phiên biểu quyết đang diễn ra (đảm bảo không bao giờ trễ)
   useEffect(() => {
@@ -152,8 +164,11 @@ export default function TabletVote({ state, refreshState }) {
   const loginAs = (delId) => {
     setSelectedDelegateId(delId);
     localStorage.setItem('evote_delegate_id', delId);
-    socket.emit('delegate_login', { delegateId: delId });
-    fetch(`${API_URL}/api/delegates/${delId}/login`, { method: 'POST' }).catch(() => {});
+    if (socket.connected) {
+      socket.emit('delegate_login', { delegateId: delId });
+    } else {
+      fetch(`${API_URL}/api/delegates/${delId}/login`, { method: 'POST' }).catch(() => {});
+    }
     if (refreshState) refreshState();
   };
 
@@ -165,19 +180,23 @@ export default function TabletVote({ state, refreshState }) {
     }
   };
 
-  // Đại biểu bấm nút biểu quyết (chạy song song WebSocket + REST API dự phòng)
+  // Đại biểu bấm nút biểu quyết (REST chính + Socket dự phòng, hoàn tác nếu server từ chối)
   const handleVote = async (choice) => {
     if (votingStatus !== 'voting') {
       alert('Phiên biểu quyết hiện chưa mở hoặc đã kết thúc!');
       return;
     }
-    if (!selectedDelegateId) {
+    if (!selectedDelegateId || !currentDelegate) {
       alert('Vui lòng chọn đại biểu trước khi biểu quyết!');
       return;
     }
-
     const agendaId = currentAgenda?.id;
+    if (!agendaId) {
+      alert('Hiện chưa có chỉ tiêu nào được mở biểu quyết!');
+      return;
+    }
 
+    const previousVote = myVote;
     if ('vibrate' in navigator) {
       try { navigator.vibrate(100); } catch (e) {}
     }
@@ -185,16 +204,8 @@ export default function TabletVote({ state, refreshState }) {
 
     setMyVote(choice);
 
-    // 1. Gửi realtime tức thì qua Socket
-    socket.emit('submit_vote', {
-      delegateId: selectedDelegateId,
-      agendaId: agendaId,
-      choice: choice
-    });
-
-    // 2. Gửi qua REST API dự phòng (đảm bảo 100% không bao giờ trượt phiếu kể cả mạng yếu)
     try {
-      await fetch(`${API_URL}/api/vote`, {
+      const res = await fetch(`${API_URL}/api/vote`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -203,8 +214,20 @@ export default function TabletVote({ state, refreshState }) {
           choice: choice
         })
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setMyVote(previousVote);
+        alert(data.error || 'Không thể ghi nhận phiếu biểu quyết!');
+        if (refreshState) refreshState();
+        return;
+      }
     } catch (e) {
-      console.warn('Vote REST fallback error:', e);
+      console.warn('Vote REST error, falling back to Socket:', e);
+      socket.emit('submit_vote', {
+        delegateId: selectedDelegateId,
+        agendaId: agendaId,
+        choice: choice
+      });
     }
 
     if (refreshState) refreshState();
@@ -389,7 +412,7 @@ export default function TabletVote({ state, refreshState }) {
           <div className="bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden mb-6 transition-all">
             <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white px-5 py-3.5 flex items-center justify-between">
               <span className="font-bold text-xs uppercase tracking-wider text-yellow-400 bg-slate-950/60 px-3 py-1 rounded-full border border-yellow-400/30">
-                Chỉ tiêu số 0{currentAgenda.order_num}
+                Chỉ tiêu số {String(currentAgenda.order_num || 1).padStart(2, '0')}
               </span>
               <span className="font-semibold text-xs text-slate-300">
                 {currentAgenda.code}
@@ -488,7 +511,7 @@ export default function TabletVote({ state, refreshState }) {
                 onClick={() => handleVote('agree')}
                 className={`flex flex-col items-center justify-center p-6 rounded-3xl transition-all shadow-lg active:scale-95 border-4 min-h-[140px] ${
                   myVote === 'agree'
-                    ? 'bg-emerald-600 text-white border-emerald-400 ring-4 ring-emerald-300 shadow-emerald-200 scale-102'
+                    ? 'bg-emerald-600 text-white border-emerald-400 ring-4 ring-emerald-300 shadow-emerald-200 scale-[1.02]'
                     : 'bg-emerald-500 hover:bg-emerald-600 text-white border-transparent'
                 }`}
               >
@@ -512,7 +535,7 @@ export default function TabletVote({ state, refreshState }) {
                 onClick={() => handleVote('disagree')}
                 className={`flex flex-col items-center justify-center p-6 rounded-3xl transition-all shadow-lg active:scale-95 border-4 min-h-[140px] ${
                   myVote === 'disagree'
-                    ? 'bg-rose-600 text-white border-rose-400 ring-4 ring-rose-300 shadow-rose-200 scale-102'
+                    ? 'bg-rose-600 text-white border-rose-400 ring-4 ring-rose-300 shadow-rose-200 scale-[1.02]'
                     : 'bg-rose-500 hover:bg-rose-600 text-white border-transparent'
                 }`}
               >
@@ -536,7 +559,7 @@ export default function TabletVote({ state, refreshState }) {
                 onClick={() => handleVote('neutral')}
                 className={`flex flex-col items-center justify-center p-6 rounded-3xl transition-all shadow-lg active:scale-95 border-4 min-h-[140px] ${
                   myVote === 'neutral'
-                    ? 'bg-amber-500 text-white border-amber-300 ring-4 ring-amber-200 shadow-amber-200 scale-102'
+                    ? 'bg-amber-500 text-white border-amber-300 ring-4 ring-amber-200 shadow-amber-200 scale-[1.02]'
                     : 'bg-amber-400 hover:bg-amber-500 text-slate-900 border-transparent'
                 }`}
               >
@@ -593,7 +616,8 @@ export default function TabletVote({ state, refreshState }) {
 
             {votingStatus === 'published' && state.results && (
               <div className="py-4">
-                <h4 className="font-bold text-slate-800 text-base mb-2">Kết quả biểu quyết vừa qua:</h4>
+                <h4 className="font-bold text-slate-800 text-base mb-1">Kết quả biểu quyết vừa qua:</h4>
+                <p className="text-[11px] text-slate-500 mb-2">(Phần trăm tính trên số ĐB có mặt • Kết luận theo tổng số ĐB triệu tập)</p>
                 <div className="grid grid-cols-3 gap-2 max-w-sm mx-auto text-center my-3">
                   <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
                     <p className="text-xs font-bold text-emerald-800">Tán thành</p>

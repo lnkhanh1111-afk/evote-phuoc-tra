@@ -44,7 +44,7 @@ export default function AdminDashboard({ state, refreshState }) {
   const fileInputRef = useRef(null);
   const [sessionForm, setSessionForm] = useState({
     name: '',
-    total_delegates: 25,
+    total_delegates: 17,
     location: '',
     date: ''
   });
@@ -96,9 +96,9 @@ export default function AdminDashboard({ state, refreshState }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ uri: dbUriInput.trim() })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       setDbStatus(data.status || {});
-      if (data.success) {
+      if (res.ok && data.success) {
         setDbFeedback({ error: '', success: '✓ KẾT NỐI TIDB CLOUD THÀNH CÔNG! Dữ liệu đã chuyển sang Cloud lưu vĩnh viễn.' });
         if (refreshState) refreshState();
         setTimeout(() => {
@@ -122,7 +122,7 @@ export default function AdminDashboard({ state, refreshState }) {
     if (state.session) {
       setSessionForm({
         name: state.session.name || '',
-        total_delegates: state.session.total_delegates || 25,
+        total_delegates: state.session.total_delegates || 17,
         location: state.session.location || '',
         date: state.session.date || ''
       });
@@ -133,7 +133,7 @@ export default function AdminDashboard({ state, refreshState }) {
     if (session) {
       setSessionForm({
         name: session.name || '',
-        total_delegates: session.total_delegates || 25,
+        total_delegates: session.total_delegates || 17,
         location: session.location || '',
         date: session.date || ''
       });
@@ -143,25 +143,37 @@ export default function AdminDashboard({ state, refreshState }) {
 
   const handleSaveSession = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
+    const trimmedName = String(sessionForm.name || '').trim();
+    if (!trimmedName) {
+      alert('Tên cuộc họp không được để trống!');
+      return;
+    }
+    const parsedTotal = parseInt(sessionForm.total_delegates, 10);
+    if (!Number.isFinite(parsedTotal) || parsedTotal < 1) {
+      alert('Tổng số đại biểu triệu tập phải lớn hơn hoặc bằng 1!');
+      return;
+    }
     const payload = {
-      name: String(sessionForm.name || '').trim(),
-      total_delegates: parseInt(sessionForm.total_delegates, 10) || 25,
+      name: trimmedName,
+      total_delegates: parsedTotal,
       location: String(sessionForm.location || '').trim(),
       date: String(sessionForm.date || '').trim()
     };
 
-    // 1. Phát qua WebSocket ngay lập tức (phản hồi < 50ms tới toàn bộ máy tính bảng & màn hình LED)
-    socket.emit('admin_update_session', payload);
-
-    // 2. Gửi qua REST API dự phòng
     try {
-      await fetch(`${API_URL}/api/session/active`, {
+      const res = await fetch(`${API_URL}/api/session/active`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || 'Không thể lưu thông tin kỳ họp!');
+        return;
+      }
     } catch (err) {
-      console.warn('REST save fallback:', err);
+      console.warn('REST save failed, falling back to Socket:', err);
+      socket.emit('admin_update_session', payload);
     }
 
     if (refreshState) refreshState();
@@ -176,74 +188,91 @@ export default function AdminDashboard({ state, refreshState }) {
   const votingStatus = state.voting_status; // 'idle' | 'voting' | 'locked' | 'published'
   const timeRemaining = state.time_remaining;
 
-  // 1. Actions điều khiển đa kênh (Vừa bắn WebSocket tức thì <20ms, vừa gọi REST API dự phòng)
+  // 1. Actions điều khiển (REST chính để tránh tạo trùng / cộng đôi +15s, tự động fallback Socket khi mất kết nối HTTP)
   const handleSelectAgenda = async (agendaId) => {
-    socket.emit('admin_select_agenda', { agendaId });
     try {
-      await fetch(`${API_URL}/api/voting/select-agenda`, {
+      const res = await fetch(`${API_URL}/api/voting/select-agenda`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agendaId })
       });
-    } catch (e) {}
+      if (!res.ok) return;
+    } catch (e) {
+      socket.emit('admin_select_agenda', { agendaId });
+    }
     if (refreshState) refreshState();
   };
 
   const handleStartVoting = async () => {
     if (!currentAgenda) return alert('Vui lòng chọn chỉ tiêu biểu quyết trước');
-    socket.emit('admin_start_voting', {
-      agendaId: currentAgenda.id,
-      duration: durationInput
-    });
     try {
-      await fetch(`${API_URL}/api/voting/start`, {
+      const res = await fetch(`${API_URL}/api/voting/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agendaId: currentAgenda.id, duration: durationInput })
       });
-    } catch (e) {}
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || 'Không thể mở biểu quyết');
+        return;
+      }
+    } catch (e) {
+      socket.emit('admin_start_voting', {
+        agendaId: currentAgenda.id,
+        duration: durationInput
+      });
+    }
     if (refreshState) refreshState();
   };
 
   const handleLockVoting = async () => {
-    socket.emit('admin_lock_voting');
     try {
       await fetch(`${API_URL}/api/voting/lock`, { method: 'POST' });
-    } catch (e) {}
+    } catch (e) {
+      socket.emit('admin_lock_voting');
+    }
     if (refreshState) refreshState();
   };
 
   const handleExtendVoting = async () => {
-    socket.emit('admin_extend_time', { seconds: 15 });
     try {
-      await fetch(`${API_URL}/api/voting/extend`, {
+      const res = await fetch(`${API_URL}/api/voting/extend`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ seconds: 15 })
       });
-    } catch (e) {}
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || 'Biểu quyết chưa mở');
+        return;
+      }
+    } catch (e) {
+      socket.emit('admin_extend_time', { seconds: 15 });
+    }
     if (refreshState) refreshState();
   };
 
   const handlePublishResults = async () => {
-    socket.emit('admin_publish_results');
     try {
       await fetch(`${API_URL}/api/voting/publish`, { method: 'POST' });
-    } catch (e) {}
+    } catch (e) {
+      socket.emit('admin_publish_results');
+    }
     if (refreshState) refreshState();
   };
 
   const handleResetAgenda = async () => {
     if (!currentAgenda) return;
     if (window.confirm(`Xác nhận xóa phiếu và cho biểu quyết lại chỉ tiêu "${currentAgenda.title}"?`)) {
-      socket.emit('admin_reset_agenda', { agendaId: currentAgenda.id });
       try {
         await fetch(`${API_URL}/api/voting/reset`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ agendaId: currentAgenda.id })
         });
-      } catch (e) {}
+      } catch (e) {
+        socket.emit('admin_reset_agenda', { agendaId: currentAgenda.id });
+      }
       if (refreshState) refreshState();
     }
   };
@@ -311,53 +340,68 @@ export default function AdminDashboard({ state, refreshState }) {
     const delegate = delegates.find(d => d.id === delId);
     const targetStatus = explicitStatus !== undefined ? explicitStatus : (delegate ? !delegate.is_present : true);
 
-    // 1. Gửi realtime qua WebSocket với trạng thái mục tiêu rõ ràng
-    socket.emit('admin_toggle_present', { delegateId: delId, is_present: targetStatus });
-
-    // 2. Gửi qua REST API dự phòng
     try {
-      await fetch(`${API_URL}/api/delegates/${delId}/toggle-present`, {
+      const res = await fetch(`${API_URL}/api/delegates/${delId}/toggle-present`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_present: targetStatus })
       });
-    } catch (e) {}
+      if (!res.ok) return;
+    } catch (e) {
+      socket.emit('admin_toggle_present', { delegateId: delId, is_present: targetStatus });
+    }
 
     if (refreshState) refreshState();
   };
 
   // Điểm danh tất cả Có mặt
   const handleCheckinAll = async () => {
-    socket.emit('admin_checkin_all');
     try {
       await fetch(`${API_URL}/api/delegates/checkin-all`, { method: 'POST' });
-    } catch (e) {}
+    } catch (e) {
+      socket.emit('admin_checkin_all');
+    }
     if (refreshState) refreshState();
   };
 
   // Đặt tất cả Vắng mặt
   const handleCheckoutAll = async () => {
     if (window.confirm('Xác nhận đặt toàn bộ đại biểu sang trạng thái Vắng mặt?')) {
-      socket.emit('admin_checkout_all');
       try {
         await fetch(`${API_URL}/api/delegates/checkout-all`, { method: 'POST' });
-      } catch (e) {}
+      } catch (e) {
+        socket.emit('admin_checkout_all');
+      }
       if (refreshState) refreshState();
     }
   };
 
-  // Thêm chỉ tiêu mới
+  // Thêm chỉ tiêu mới (REST chính để tránh tạo trùng 2 bản ghi)
   const handleCreateAgenda = async (e) => {
     e.preventDefault();
-    if (!newAgenda.title) return alert('Vui lòng nhập tên chỉ tiêu');
-    socket.emit('admin_create_agenda', newAgenda);
+    const trimmedTitle = String(newAgenda.title || '').trim();
+    if (!trimmedTitle) return alert('Vui lòng nhập tên chỉ tiêu');
+    const payload = {
+      ...newAgenda,
+      title: trimmedTitle,
+      code: String(newAgenda.code || '').trim(),
+      description: String(newAgenda.description || '').trim(),
+      default_duration: Math.max(5, parseInt(newAgenda.default_duration, 10) || 30)
+    };
     try {
-      await fetch(`${API_URL}/api/agendas`, {
+      const res = await fetch(`${API_URL}/api/agendas`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newAgenda)
+        body: JSON.stringify(payload)
       });
-    } catch (e) {}
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || 'Không thể thêm chỉ tiêu');
+        return;
+      }
+    } catch (e) {
+      socket.emit('admin_create_agenda', payload);
+    }
     setShowAddAgendaModal(false);
     setNewAgenda({ title: '', code: '', description: '', default_duration: 30, required_ratio: 0.5 });
     if (refreshState) refreshState();
@@ -366,26 +410,42 @@ export default function AdminDashboard({ state, refreshState }) {
   // Xóa chỉ tiêu
   const handleDeleteAgenda = async (id) => {
     if (window.confirm('Xác nhận xóa chỉ tiêu này khỏi danh mục?')) {
-      socket.emit('admin_delete_agenda', { agendaId: id });
       try {
         await fetch(`${API_URL}/api/agendas/${id}`, { method: 'DELETE' });
-      } catch (e) {}
+      } catch (e) {
+        socket.emit('admin_delete_agenda', { agendaId: id });
+      }
       if (refreshState) refreshState();
     }
   };
 
-  // Thêm đại biểu mới
+  // Thêm đại biểu mới (REST chính để tránh tạo trùng 2 bản ghi)
   const handleCreateDelegate = async (e) => {
     e.preventDefault();
-    if (!newDelegate.name) return alert('Vui lòng nhập tên đại biểu');
-    socket.emit('admin_create_delegate', newDelegate);
+    const trimmedName = String(newDelegate.name || '').trim();
+    if (!trimmedName) return alert('Vui lòng nhập tên đại biểu');
+    const payload = {
+      ...newDelegate,
+      name: trimmedName,
+      seat_number: String(newDelegate.seat_number || '').trim(),
+      title: String(newDelegate.title || '').trim(),
+      group_name: String(newDelegate.group_name || '').trim(),
+      pin: String(newDelegate.pin || '').trim()
+    };
     try {
-      await fetch(`${API_URL}/api/delegates`, {
+      const res = await fetch(`${API_URL}/api/delegates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newDelegate)
+        body: JSON.stringify(payload)
       });
-    } catch (e) {}
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || 'Không thể thêm đại biểu');
+        return;
+      }
+    } catch (e) {
+      socket.emit('admin_create_delegate', payload);
+    }
     setShowAddDelegateModal(false);
     setNewDelegate({ name: '', seat_number: '', title: 'Đại biểu HĐND', group_name: 'Tổ đại biểu số 1', pin: '' });
     if (refreshState) refreshState();
@@ -394,15 +454,16 @@ export default function AdminDashboard({ state, refreshState }) {
   // Xóa đại biểu
   const handleDeleteDelegate = async (id) => {
     if (window.confirm('Xác nhận xóa đại biểu này khỏi danh sách?')) {
-      socket.emit('admin_delete_delegate', { delegateId: id });
       try {
         await fetch(`${API_URL}/api/delegates/${id}`, { method: 'DELETE' });
-      } catch (e) {}
+      } catch (e) {
+        socket.emit('admin_delete_delegate', { delegateId: id });
+      }
       if (refreshState) refreshState();
     }
   };
 
-  const totalDelegatesCount = session?.total_delegates || (delegates.length > 0 ? delegates.length : 25);
+  const totalDelegatesCount = Math.max(session?.total_delegates || 0, delegates.length) || 17;
   const presentCount = delegates.filter(d => d.is_present).length;
   const absentCount = Math.max(0, totalDelegatesCount - presentCount);
   const onlineCount = delegates.filter(d => d.is_online).length;
@@ -411,7 +472,7 @@ export default function AdminDashboard({ state, refreshState }) {
     <div className="min-h-screen bg-slate-100 p-4 md:p-6 font-sans">
       <div className="max-w-7xl mx-auto space-y-6">
         {/* THANH HEADER ĐIỀU HÀNH */}
-        <header className="bg-white rounded-3xl shadow-sm border border-slate-200 p-4 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <header className="no-print bg-white rounded-3xl shadow-sm border border-slate-200 p-4 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <NationalEmblem size={60} className="hidden sm:block shrink-0" />
             <div>
@@ -532,7 +593,7 @@ export default function AdminDashboard({ state, refreshState }) {
 
         {/* THÔNG BÁO LƯU THÀNH CÔNG */}
         {saveSuccessMsg && (
-          <div className="bg-emerald-600 text-white font-bold px-5 py-3.5 rounded-2xl shadow-lg flex items-center justify-between animate-in fade-in zoom-in-95 border-2 border-emerald-400">
+          <div className="no-print bg-emerald-600 text-white font-bold px-5 py-3.5 rounded-2xl shadow-lg flex items-center justify-between animate-in fade-in zoom-in-95 border-2 border-emerald-400">
             <div className="flex items-center gap-2.5">
               <CheckCircle className="w-5 h-5 text-yellow-300" />
               <span className="text-sm">{saveSuccessMsg}</span>
@@ -547,7 +608,7 @@ export default function AdminDashboard({ state, refreshState }) {
         )}
 
         {/* TABS ĐIỀU HƯỚNG */}
-        <div className="flex border-b border-slate-200 bg-white rounded-t-2xl px-4 pt-2 gap-2 overflow-x-auto">
+        <div className="no-print flex border-b border-slate-200 bg-white rounded-t-2xl px-4 pt-2 gap-2 overflow-x-auto">
           <button
             onClick={() => setActiveTab('controller')}
             className={`py-3 px-4 font-bold text-sm border-b-2 transition-all flex items-center gap-2 whitespace-nowrap ${
@@ -629,7 +690,7 @@ export default function AdminDashboard({ state, refreshState }) {
                     {session?.name || "Kỳ họp Hội đồng nhân dân"}
                   </h3>
                   <p className="text-xs text-yellow-200 mt-0.5">
-                    Tổng số đại biểu triệu tập: <b className="text-white font-mono text-sm underline decoration-yellow-400 underline-offset-2">{session?.total_delegates || 25} đại biểu</b> • Tỷ lệ quá bán pháp lý: &gt; 50% ({Math.floor((session?.total_delegates || 25) / 2) + 1} phiếu tán thành)
+                    Tổng số đại biểu triệu tập: <b className="text-white font-mono text-sm underline decoration-yellow-400 underline-offset-2">{totalDelegatesCount} đại biểu</b> • Tỷ lệ quá bán pháp lý: &gt; 50% ({Math.floor(totalDelegatesCount / 2) + 1} phiếu tán thành)
                   </p>
                 </div>
 
@@ -919,11 +980,21 @@ export default function AdminDashboard({ state, refreshState }) {
                     </div>
 
                     {/* Đánh giá pháp lý HĐND */}
-                    <div className={`p-4 rounded-xl text-center font-bold text-xs ${
-                      results.is_passed ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-                    }`}>
-                      {results.is_passed ? '✓ ĐỦ ĐIỀU KIỆN THÔNG QUA (QUÁ BÁN)' : '✗ CHƯA ĐẠT QUÁ NỬA TỔNG SỐ ĐB'}
-                    </div>
+                    {results.agenda ? (
+                      <div className={`p-4 rounded-xl text-center font-bold text-xs ${
+                        results.is_passed ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                      }`}>
+                        {results.is_passed
+                          ? '✓ ĐỦ ĐIỀU KIỆN THÔNG QUA'
+                          : (results.required_ratio >= 0.66 && results.required_ratio <= 0.67
+                              ? '✗ CHƯA ĐẠT 2/3 TỔNG SỐ ĐB'
+                              : '✗ CHƯA ĐẠT QUÁ NỬA TỔNG SỐ ĐB')}
+                      </div>
+                    ) : (
+                      <div className="p-4 rounded-xl text-center font-bold text-xs bg-slate-100 text-slate-500 border border-slate-200">
+                        Chưa có chỉ tiêu biểu quyết
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <p className="text-xs text-slate-400 text-center py-4">Chưa có kết quả</p>
@@ -1003,14 +1074,14 @@ export default function AdminDashboard({ state, refreshState }) {
                   <div className="flex items-center gap-1.5 ml-4">
                     <button
                       type="button"
-                      onClick={() => setSessionForm({ ...sessionForm, total_delegates: Math.max(1, (parseInt(sessionForm.total_delegates, 10) || 25) - 1) })}
+                      onClick={() => setSessionForm({ ...sessionForm, total_delegates: Math.max(1, (parseInt(sessionForm.total_delegates, 10) || 17) - 1) })}
                       className="w-10 h-10 bg-slate-200 hover:bg-slate-300 font-black rounded-xl text-lg transition active:scale-95 shadow-sm"
                     >
                       -
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSessionForm({ ...sessionForm, total_delegates: (parseInt(sessionForm.total_delegates, 10) || 25) + 1 })}
+                      onClick={() => setSessionForm({ ...sessionForm, total_delegates: (parseInt(sessionForm.total_delegates, 10) || 17) + 1 })}
                       className="w-10 h-10 bg-slate-200 hover:bg-slate-300 font-black rounded-xl text-lg transition active:scale-95 shadow-sm"
                     >
                       +
@@ -1038,7 +1109,7 @@ export default function AdminDashboard({ state, refreshState }) {
                 </div>
 
                 <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-xl text-xs text-yellow-900 leading-relaxed font-medium">
-                  💡 <b>Quy chế biểu quyết:</b> Với <b>{sessionForm.total_delegates || 25} đại biểu triệu tập</b>, Nghị quyết sẽ <b>ĐƯỢC THÔNG QUA</b> khi có ít nhất <b>{Math.floor((parseInt(sessionForm.total_delegates, 10) || 25) / 2) + 1} đại biểu tán thành</b> (đạt quá 50%).
+                  💡 <b>Quy chế biểu quyết:</b> Với <b>{sessionForm.total_delegates || 17} đại biểu triệu tập</b>, Nghị quyết sẽ <b>ĐƯỢC THÔNG QUA</b> khi có ít nhất <b>{Math.floor((parseInt(sessionForm.total_delegates, 10) || 17) / 2) + 1} đại biểu tán thành</b> (đạt quá 50%).
                 </div>
               </div>
 
@@ -1131,7 +1202,7 @@ export default function AdminDashboard({ state, refreshState }) {
                   <div key={ag.id} className="py-4 flex items-center justify-between gap-4">
                     <div className="flex items-start gap-3">
                       <span className="w-8 h-8 rounded-lg bg-red-100 text-red-700 font-black text-sm flex items-center justify-center shrink-0">
-                        0{index + 1}
+                        {String(index + 1).padStart(2, '0')}
                       </span>
                       <div>
                         <div className="flex items-center gap-2">
@@ -1139,7 +1210,11 @@ export default function AdminDashboard({ state, refreshState }) {
                             {ag.code}
                           </span>
                           <span className="text-xs text-slate-400 font-medium">
-                            Thời gian: {ag.default_duration}s • Yêu cầu: &gt; {ag.required_ratio * 100}%
+                            Thời gian: {ag.default_duration}s • Yêu cầu: {
+                              (ag.required_ratio >= 0.66 && ag.required_ratio <= 0.67)
+                                ? '≥ 2/3 (66.7%)'
+                                : `> ${Math.round((ag.required_ratio || 0.5) * 100)}%`
+                            }
                           </span>
                         </div>
                         <h4 className="font-bold text-slate-900 text-sm mt-1">{ag.title}</h4>
@@ -1164,88 +1239,6 @@ export default function AdminDashboard({ state, refreshState }) {
                     </div>
                   </div>
                 ))}
-              </div>
-            )}
-
-            {/* Modal Thêm Chỉ Tiêu */}
-            {showAddAgendaModal && (
-              <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-                <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl animate-in fade-in">
-                  <h3 className="text-base font-bold text-slate-800 mb-4 pb-2 border-b">
-                    Thêm Chỉ Tiêu Biểu Quyết Mới
-                  </h3>
-                  <form onSubmit={handleCreateAgenda} className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Mã dự thảo / Nghị quyết:</label>
-                      <input
-                        type="text"
-                        value={newAgenda.code}
-                        onChange={(e) => setNewAgenda({ ...newAgenda, code: e.target.value })}
-                        placeholder="VD: NQ-05/NQ-HĐND"
-                        className="w-full text-sm p-2.5 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-red-600"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Tên nội dung biểu quyết (*):</label>
-                      <textarea
-                        rows={3}
-                        required
-                        value={newAgenda.title}
-                        onChange={(e) => setNewAgenda({ ...newAgenda, title: e.target.value })}
-                        placeholder="VD: Thông qua Nghị quyết về phê chuẩn quyết toán ngân sách xã năm..."
-                        className="w-full text-sm p-2.5 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-red-600"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Tờ trình / Tóm tắt nội dung:</label>
-                      <textarea
-                        rows={2}
-                        value={newAgenda.description}
-                        onChange={(e) => setNewAgenda({ ...newAgenda, description: e.target.value })}
-                        placeholder="Tóm tắt nội dung để đại biểu nắm rõ..."
-                        className="w-full text-sm p-2.5 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-red-600"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Thời gian biểu quyết (giây):</label>
-                        <input
-                          type="number"
-                          value={newAgenda.default_duration}
-                          onChange={(e) => setNewAgenda({ ...newAgenda, default_duration: e.target.value })}
-                          className="w-full text-sm p-2.5 border border-slate-300 rounded-xl outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Tỷ lệ thông qua:</label>
-                        <select
-                          value={newAgenda.required_ratio}
-                          onChange={(e) => setNewAgenda({ ...newAgenda, required_ratio: parseFloat(e.target.value) })}
-                          className="w-full text-sm p-2.5 border border-slate-300 rounded-xl outline-none"
-                        >
-                          <option value={0.5}>Quá bán (&gt; 50%)</option>
-                          <option value={0.6667}>Ít nhất 2/3 tổng số ĐB</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="flex justify-end gap-2 pt-4 border-t">
-                      <button
-                        type="button"
-                        onClick={() => setShowAddAgendaModal(false)}
-                        className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
-                      >
-                        Hủy
-                      </button>
-                      <button
-                        type="submit"
-                        className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white text-xs font-bold rounded-xl transition"
-                      >
-                        Lưu chỉ tiêu
-                      </button>
-                    </div>
-                  </form>
-                </div>
               </div>
             )}
           </div>
@@ -1465,9 +1458,9 @@ export default function AdminDashboard({ state, refreshState }) {
               <div className="text-xs space-y-2 mb-6">
                 <p>Hôm nay, ngày {session?.date || new Date().toLocaleDateString('vi-VN')}, tại {session?.location || 'Hội trường UBND xã Phước Trà'}.</p>
                 <p>Hội đồng nhân dân xã Phước Trà tiến hành biểu quyết các nội dung, chỉ tiêu của Kỳ họp bằng Hệ thống biểu quyết điện tử.</p>
-                <p>- Tổng số đại biểu Hội đồng nhân dân triệu tập: <b>{session?.total_delegates || 25}</b> đại biểu.</p>
-                <p>- Số đại biểu có mặt tham gia biểu quyết: <b>{presentCount}</b> đại biểu (đạt {Math.round((presentCount / (session?.total_delegates || 25)) * 100)}%).</p>
-                <p>- Số đại biểu vắng mặt: <b>{(session?.total_delegates || 25) - presentCount}</b> đại biểu.</p>
+                <p>- Tổng số đại biểu Hội đồng nhân dân triệu tập: <b>{totalDelegatesCount}</b> đại biểu.</p>
+                <p>- Số đại biểu có mặt tham gia biểu quyết: <b>{presentCount}</b> đại biểu (đạt {totalDelegatesCount > 0 ? Math.round((presentCount / totalDelegatesCount) * 100) : 0}%).</p>
+                <p>- Số đại biểu vắng mặt: <b>{absentCount}</b> đại biểu.</p>
               </div>
 
               <h4 className="font-bold text-xs uppercase mb-2">KẾT QUẢ BIỂU QUYẾT CHI TIẾT CÁC NỘI DUNG:</h4>
@@ -1485,21 +1478,29 @@ export default function AdminDashboard({ state, refreshState }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {state.allResults?.map((item, idx) => (
-                    <tr key={item.agenda?.id || idx}>
-                      <td className="border border-black p-2 text-center">{idx + 1}</td>
-                      <td className="border border-black p-2">
-                        <b>{item.agenda?.code}</b>: {item.agenda?.title}
-                      </td>
-                      <td className="border border-black p-2 text-center font-bold">{item.agree_count}</td>
-                      <td className="border border-black p-2 text-center font-bold">{item.disagree_count}</td>
-                      <td className="border border-black p-2 text-center font-bold">{item.neutral_count}</td>
-                      <td className="border border-black p-2 text-center font-bold">{item.agree_percent_total}%</td>
-                      <td className="border border-black p-2 text-center font-bold">
-                        {item.is_passed ? 'THÔNG QUA' : 'CHƯA THÔNG QUA'}
+                  {state.allResults && state.allResults.length > 0 ? (
+                    state.allResults.map((item, idx) => (
+                      <tr key={item.agenda?.id || idx}>
+                        <td className="border border-black p-2 text-center">{idx + 1}</td>
+                        <td className="border border-black p-2">
+                          <b>{item.agenda?.code}</b>: {item.agenda?.title}
+                        </td>
+                        <td className="border border-black p-2 text-center font-bold">{item.agree_count}</td>
+                        <td className="border border-black p-2 text-center font-bold">{item.disagree_count}</td>
+                        <td className="border border-black p-2 text-center font-bold">{item.neutral_count}</td>
+                        <td className="border border-black p-2 text-center font-bold">{item.agree_percent_total}%</td>
+                        <td className="border border-black p-2 text-center font-bold">
+                          {item.is_passed ? 'THÔNG QUA' : 'CHƯA THÔNG QUA'}
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={7} className="border border-black p-4 text-center italic text-slate-500">
+                        Chưa có chỉ tiêu biểu quyết nào trong kỳ họp.
                       </td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
 
@@ -1517,6 +1518,90 @@ export default function AdminDashboard({ state, refreshState }) {
                   <p className="font-bold">Hồ Văn Long</p>
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL THÊM CHỈ TIÊU BIỂU QUYẾT (Đặt ngoài tab để mở được từ mọi tab kể cả Tab 1) */}
+        {showAddAgendaModal && (
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl animate-in fade-in">
+              <h3 className="text-base font-bold text-slate-800 mb-4 pb-2 border-b">
+                Thêm Chỉ Tiêu Biểu Quyết Mới
+              </h3>
+              <form onSubmit={handleCreateAgenda} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Mã dự thảo / Nghị quyết:</label>
+                  <input
+                    type="text"
+                    value={newAgenda.code}
+                    onChange={(e) => setNewAgenda({ ...newAgenda, code: e.target.value })}
+                    placeholder="VD: NQ-05/NQ-HĐND"
+                    className="w-full text-sm p-2.5 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tên nội dung biểu quyết (*):</label>
+                  <textarea
+                    rows={3}
+                    required
+                    value={newAgenda.title}
+                    onChange={(e) => setNewAgenda({ ...newAgenda, title: e.target.value })}
+                    placeholder="VD: Thông qua Nghị quyết về phê chuẩn quyết toán ngân sách xã năm..."
+                    className="w-full text-sm p-2.5 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tờ trình / Tóm tắt nội dung:</label>
+                  <textarea
+                    rows={2}
+                    value={newAgenda.description}
+                    onChange={(e) => setNewAgenda({ ...newAgenda, description: e.target.value })}
+                    placeholder="Tóm tắt nội dung để đại biểu nắm rõ..."
+                    className="w-full text-sm p-2.5 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-red-600"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Thời gian biểu quyết (giây):</label>
+                    <input
+                      type="number"
+                      min={5}
+                      required
+                      value={newAgenda.default_duration}
+                      onChange={(e) => setNewAgenda({ ...newAgenda, default_duration: e.target.value })}
+                      className="w-full text-sm p-2.5 border border-slate-300 rounded-xl outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Tỷ lệ thông qua:</label>
+                    <select
+                      value={newAgenda.required_ratio}
+                      onChange={(e) => setNewAgenda({ ...newAgenda, required_ratio: parseFloat(e.target.value) })}
+                      className="w-full text-sm p-2.5 border border-slate-300 rounded-xl outline-none"
+                    >
+                      <option value={0.5}>Quá bán (&gt; 50%)</option>
+                      <option value={0.6667}>Ít nhất 2/3 tổng số ĐB</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-4 border-t">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddAgendaModal(false)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white text-xs font-bold rounded-xl transition"
+                  >
+                    Lưu chỉ tiêu
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}

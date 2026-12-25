@@ -35,7 +35,7 @@ export default function ScreenDisplay({ state }) {
 
   const delegates = state.delegates || [];
   const presentCount = delegates.filter(d => d.is_present).length;
-  const totalDelegates = session?.total_delegates || (delegates.length > 0 ? delegates.length : 17);
+  const totalDelegates = Math.max(session?.total_delegates || 0, delegates.length) || 17;
   const presentDelegates = delegates.length > 0 ? presentCount : (results?.present_delegates ?? totalDelegates);
   const absentDelegates = Math.max(0, totalDelegates - presentDelegates);
   const totalVoted = results?.total_voted || 0;
@@ -122,7 +122,7 @@ export default function ScreenDisplay({ state }) {
             {/* THẺ TÊN NGHỊ QUYẾT / CHỈ TIÊU */}
             <div className="bg-gradient-to-b from-slate-800 to-slate-800/90 border-2 border-yellow-500/40 rounded-3xl p-6 md:p-8 text-center shadow-2xl relative overflow-hidden">
               <div className="inline-block bg-yellow-400 text-slate-900 font-black text-xs md:text-sm uppercase px-4 py-1.5 rounded-full mb-3 shadow">
-                CHỈ TIÊU BIỂU QUYẾT SỐ 0{currentAgenda.order_num} • {currentAgenda.code}
+                CHỈ TIÊU BIỂU QUYẾT SỐ {String(currentAgenda.order_num || 1).padStart(2, '0')} • {currentAgenda.code}
               </div>
 
               <h2 className="text-2xl md:text-4xl font-black text-white leading-tight uppercase tracking-wide max-w-4xl mx-auto">
@@ -175,7 +175,7 @@ export default function ScreenDisplay({ state }) {
                   {/* SƠ ĐỒ 17 GHẾ ĐẠI BIỂU HỘI TRƯỜNG THEO THỜI GIAN THỰC */}
                   <div className="mt-6 pt-4 border-t border-slate-700/60">
                     <p className="text-xs font-bold uppercase text-slate-400 mb-2.5 tracking-wider">
-                      Sơ đồ trạng thái điểm danh & biểu quyết hội trường (17 đại biểu):
+                      Sơ đồ trạng thái điểm danh & biểu quyết hội trường ({delegateStatusList.length} đại biểu):
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
                       {delegateStatusList.map((del) => {
@@ -283,7 +283,11 @@ export default function ScreenDisplay({ state }) {
                         {results.is_passed ? "NGHỊ QUYẾT ĐÃ ĐƯỢC HỘI ĐỒNG NHÂN DÂN THÔNG QUA" : "CHƯA ĐỦ ĐIỀU KIỆN THÔNG QUA NGHỊ QUYẾT"}
                       </h3>
                       <p className="text-xs md:text-sm text-yellow-100 font-medium">
-                        Căn cứ quy chế: Tỷ lệ tán thành đạt {results.agree_percent_total}% trên tổng số đại biểu triệu tập (Yêu cầu &gt; 50%)
+                        Căn cứ quy chế: Tỷ lệ tán thành đạt {results.agree_percent_total}% trên tổng số đại biểu triệu tập (Yêu cầu {
+                          (results.required_ratio >= 0.66 && results.required_ratio <= 0.67)
+                            ? '≥ 2/3'
+                            : `> ${Math.round((results.required_ratio || 0.5) * 100)}%`
+                        })
                       </p>
                     </div>
                   </div>
@@ -333,7 +337,7 @@ export default function ScreenDisplay({ state }) {
               >
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-yellow-400">NQ 0{index + 1}</span>
+                    <span className="font-bold text-yellow-400">NQ {String(index + 1).padStart(2, '0')}</span>
                     {isDone ? (
                       <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
                         item.is_passed ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' : 'bg-rose-500/20 text-rose-400'

@@ -19,7 +19,15 @@ const io = new Server(server, {
 });
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
+
+const VALID_VOTE_CHOICES = new Set(['agree', 'disagree', 'neutral']);
+
+function parsePositiveInt(val, fallback, min = 1) {
+  const parsed = parseInt(val, 10);
+  if (!Number.isFinite(parsed) || parsed < min) return fallback;
+  return parsed;
+}
 
 // Phục vụ frontend đã build tĩnh từ client/dist
 const distPath = path.join(__dirname, '../client/dist');
@@ -38,28 +46,51 @@ function startVotingTimer(sessionId, agendaId) {
     const currentSession = Database.getActiveSession();
     if (!currentSession || currentSession.voting_status !== 'voting') {
       clearInterval(votingTimerInterval);
+      votingTimerInterval = null;
       return;
     }
 
-    const remaining = currentSession.voting_time_remaining - 1;
+    const remaining = (parseInt(currentSession.voting_time_remaining, 10) || 0) - 1;
     if (remaining <= 0) {
       clearInterval(votingTimerInterval);
+      votingTimerInterval = null;
       Database.updateSessionState(currentSession.id, {
         voting_status: 'locked',
         voting_time_remaining: 0
       });
-      if (agendaId) {
-        Database.updateAgenda(agendaId, { status: 'locked' });
+      const lockAgendaId = agendaId || currentSession.active_agenda_id;
+      if (lockAgendaId && Database.getAgendaById(lockAgendaId)) {
+        Database.updateAgenda(lockAgendaId, { status: 'locked' });
       }
       console.log(`[Voting Timer] Hết thời gian biểu quyết! Tự động khóa.`);
       broadcastFullState();
     } else {
+      // Không đồng bộ full cloud DB mỗi giây khi chỉ đếm ngược để tránh quá tải TiDB/Mongo/PG
       Database.updateSessionState(currentSession.id, {
         voting_time_remaining: remaining
-      });
+      }, { skipCloudSync: true });
       io.emit('timer_tick', { remaining });
     }
   }, 1000);
+}
+
+function resumeOrRecoverVotingTimer() {
+  const activeSession = Database.getActiveSession();
+  if (!activeSession || activeSession.voting_status !== 'voting') return;
+
+  const remaining = parseInt(activeSession.voting_time_remaining, 10);
+  if (Number.isFinite(remaining) && remaining > 0) {
+    console.log(`[Voting Timer] Khôi phục bộ đếm ngược đang chạy: ${remaining}s`);
+    startVotingTimer(activeSession.id, activeSession.active_agenda_id);
+  } else {
+    Database.updateSessionState(activeSession.id, {
+      voting_status: 'locked',
+      voting_time_remaining: 0
+    });
+    if (activeSession.active_agenda_id && Database.getAgendaById(activeSession.active_agenda_id)) {
+      Database.updateAgenda(activeSession.active_agenda_id, { status: 'locked' });
+    }
+  }
 }
 
 // Lấy toàn bộ trạng thái đồng bộ hiện tại
@@ -130,7 +161,9 @@ app.get('/api/database-status', (req, res) => {
 app.post('/api/database-reconnect', async (req, res) => {
   let connected = false;
   try {
-    connected = await Database.initMysql(3, 1200);
+    if (Database.hasMysqlConfig()) {
+      connected = await Database.initMysql(3, 1200);
+    }
   } catch (e) {}
 
   if (!connected && process.env.DATABASE_URL && process.env.DATABASE_URL.startsWith('postgres')) {
@@ -139,6 +172,7 @@ app.post('/api/database-reconnect', async (req, res) => {
   if (!connected && process.env.MONGODB_URI) {
     connected = await Database.initMongo();
   }
+  if (connected) resumeOrRecoverVotingTimer();
   broadcastFullState();
   res.json({
     connected,
@@ -148,9 +182,10 @@ app.post('/api/database-reconnect', async (req, res) => {
 
 // Cấu hình & kết nối trực tiếp chuỗi Cloud Database từ giao diện Admin
 app.post('/api/database-connect', async (req, res) => {
-  const { uri } = req.body;
+  const { uri } = req.body || {};
   try {
     await Database.connectCustom(uri);
+    resumeOrRecoverVotingTimer();
     broadcastFullState();
     res.json({ success: true, status: Database.getStorageStatus() });
   } catch (err) {
@@ -167,12 +202,22 @@ app.get('/api/session/active', (req, res) => {
 app.put('/api/session/active', (req, res) => {
   const activeSession = Database.getActiveSession();
   if (activeSession) {
-    const { name, total_delegates, location, date } = req.body;
+    const { name, total_delegates, location, date } = req.body || {};
     const updates = {};
-    if (name !== undefined) updates.name = name;
-    if (total_delegates !== undefined) updates.total_delegates = parseInt(total_delegates, 10);
-    if (location !== undefined) updates.location = location;
-    if (date !== undefined) updates.date = date;
+    if (name !== undefined) {
+      const trimmedName = String(name).trim();
+      if (!trimmedName) return res.status(400).json({ error: 'Tên cuộc họp không được để trống' });
+      updates.name = trimmedName;
+    }
+    if (total_delegates !== undefined) {
+      const parsedTotal = parseInt(total_delegates, 10);
+      if (!Number.isFinite(parsedTotal) || parsedTotal < 1) {
+        return res.status(400).json({ error: 'Tổng số đại biểu phải là số nguyên >= 1' });
+      }
+      updates.total_delegates = parsedTotal;
+    }
+    if (location !== undefined) updates.location = String(location).trim();
+    if (date !== undefined) updates.date = String(date).trim();
     const updated = Database.updateSessionState(activeSession.id, updates);
     broadcastFullState();
     return res.json(updated);
@@ -203,6 +248,10 @@ app.get('/api/delegates', (req, res) => {
 });
 
 app.post('/api/delegates', (req, res) => {
+  const { name } = req.body || {};
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ error: 'Họ và tên đại biểu không được để trống' });
+  }
   const session = Database.getActiveSession();
   const delegate = Database.addDelegate({
     ...req.body,
@@ -213,7 +262,8 @@ app.post('/api/delegates', (req, res) => {
 });
 
 app.put('/api/delegates/:id', (req, res) => {
-  const delegate = Database.updateDelegate(req.params.id, req.body);
+  const delegate = Database.updateDelegate(req.params.id, req.body || {});
+  if (!delegate) return res.status(404).json({ error: 'Không tìm thấy đại biểu' });
   broadcastFullState();
   res.json(delegate);
 });
@@ -251,24 +301,24 @@ app.post('/api/delegates/checkout-all', (req, res) => {
 app.post('/api/delegates/:id/login', (req, res) => {
   const delegate = Database.getDelegateById(req.params.id);
   if (delegate) {
-    Database.updateDelegate(req.params.id, {
+    const updated = Database.updateDelegate(req.params.id, {
       is_online: true,
       is_present: true
     });
     broadcastFullState();
-    return res.json({ success: true, delegate });
+    return res.json({ success: true, delegate: updated });
   }
   res.status(404).json({ error: 'Không tìm thấy đại biểu' });
 });
 
-// Heartbeat duy trì trạng thái online qua REST API
+// Heartbeat duy trì trạng thái online qua REST API (KHÔNG ghi đè điểm danh thủ công is_present)
 app.post('/api/delegates/:id/heartbeat', (req, res) => {
   const delegate = Database.getDelegateById(req.params.id);
   if (delegate) {
-    Database.updateDelegate(req.params.id, {
-      is_online: true,
-      is_present: true
-    });
+    if (!delegate.is_online) {
+      Database.updateDelegate(req.params.id, { is_online: true });
+      broadcastFullState();
+    }
     return res.json({ success: true });
   }
   res.status(404).json({ error: 'Không tìm thấy đại biểu' });
@@ -288,6 +338,10 @@ app.get('/api/agendas', (req, res) => {
 });
 
 app.post('/api/agendas', (req, res) => {
+  const { title } = req.body || {};
+  if (!title || !String(title).trim()) {
+    return res.status(400).json({ error: 'Tên chỉ tiêu biểu quyết không được để trống' });
+  }
   const session = Database.getActiveSession();
   const agenda = Database.createAgenda({
     ...req.body,
@@ -298,12 +352,18 @@ app.post('/api/agendas', (req, res) => {
 });
 
 app.put('/api/agendas/:id', (req, res) => {
-  const updated = Database.updateAgenda(req.params.id, req.body);
+  const updated = Database.updateAgenda(req.params.id, req.body || {});
+  if (!updated) return res.status(404).json({ error: 'Không tìm thấy chỉ tiêu' });
   broadcastFullState();
   res.json(updated);
 });
 
 app.delete('/api/agendas/:id', (req, res) => {
+  const session = Database.getActiveSession();
+  if (session && session.active_agenda_id === req.params.id && votingTimerInterval) {
+    clearInterval(votingTimerInterval);
+    votingTimerInterval = null;
+  }
   Database.deleteAgenda(req.params.id);
   broadcastFullState();
   res.json({ success: true });
@@ -348,16 +408,17 @@ app.put('/api/configs', (req, res) => {
 
 // REST API BỔ TRỢ ĐIỀU HÀNH BIỂU QUYẾT (CHỐNG NGHẼN HOẶC MẤT KẾT NỐI SOCKET)
 app.post('/api/voting/start', (req, res) => {
-  const { agendaId, duration } = req.body;
+  const { agendaId, duration } = req.body || {};
   const session = Database.getActiveSession();
   if (!session) return res.status(400).json({ error: 'Không tìm thấy phiên họp' });
 
   const targetAgendaId = agendaId || session.active_agenda_id;
-  const votingDuration = parseInt(duration, 10) || 30;
-
-  if (targetAgendaId) {
-    Database.updateAgenda(targetAgendaId, { status: 'voting' });
+  if (!targetAgendaId || !Database.getAgendaById(targetAgendaId)) {
+    return res.status(400).json({ error: 'Không tìm thấy chỉ tiêu biểu quyết hợp lệ' });
   }
+  const votingDuration = parsePositiveInt(duration, 30, 5);
+
+  Database.updateAgenda(targetAgendaId, { status: 'voting' });
 
   Database.updateSessionState(session.id, {
     active_agenda_id: targetAgendaId,
@@ -373,14 +434,17 @@ app.post('/api/voting/start', (req, res) => {
 });
 
 app.post('/api/voting/lock', (req, res) => {
-  if (votingTimerInterval) clearInterval(votingTimerInterval);
+  if (votingTimerInterval) {
+    clearInterval(votingTimerInterval);
+    votingTimerInterval = null;
+  }
   const session = Database.getActiveSession();
   if (session) {
     Database.updateSessionState(session.id, {
       voting_status: 'locked',
       voting_time_remaining: 0
     });
-    if (session.active_agenda_id) {
+    if (session.active_agenda_id && Database.getAgendaById(session.active_agenda_id)) {
       Database.updateAgenda(session.active_agenda_id, { status: 'locked' });
     }
     broadcastFullState();
@@ -389,12 +453,13 @@ app.post('/api/voting/lock', (req, res) => {
 });
 
 app.post('/api/voting/extend', (req, res) => {
-  const { seconds = 15 } = req.body;
+  const { seconds = 15 } = req.body || {};
   const session = Database.getActiveSession();
   if (!session || session.voting_status !== 'voting') {
     return res.status(400).json({ error: 'Biểu quyết chưa mở' });
   }
-  const newTime = session.voting_time_remaining + parseInt(seconds, 10);
+  const extraSeconds = parsePositiveInt(seconds, 15, 1);
+  const newTime = (parseInt(session.voting_time_remaining, 10) || 0) + extraSeconds;
   Database.updateSessionState(session.id, { voting_time_remaining: newTime });
   io.emit('timer_tick', { remaining: newTime });
   broadcastFullState();
@@ -404,8 +469,12 @@ app.post('/api/voting/extend', (req, res) => {
 app.post('/api/voting/publish', (req, res) => {
   const session = Database.getActiveSession();
   if (session) {
-    Database.updateSessionState(session.id, { voting_status: 'published' });
-    if (session.active_agenda_id) {
+    if (votingTimerInterval) {
+      clearInterval(votingTimerInterval);
+      votingTimerInterval = null;
+    }
+    Database.updateSessionState(session.id, { voting_status: 'published', voting_time_remaining: 0 });
+    if (session.active_agenda_id && Database.getAgendaById(session.active_agenda_id)) {
       Database.updateAgenda(session.active_agenda_id, { status: 'published' });
     }
     broadcastFullState();
@@ -414,50 +483,71 @@ app.post('/api/voting/publish', (req, res) => {
 });
 
 app.post('/api/voting/reset', (req, res) => {
-  if (votingTimerInterval) clearInterval(votingTimerInterval);
-  const { agendaId } = req.body;
+  const { agendaId } = req.body || {};
   const session = Database.getActiveSession();
   if (session) {
     const targetAgendaId = agendaId || session.active_agenda_id;
     if (targetAgendaId) {
       Database.resetVotesForAgenda(targetAgendaId);
     }
-    Database.updateSessionState(session.id, {
-      voting_status: 'idle',
-      voting_time_remaining: 30
-    });
+    if (!targetAgendaId || targetAgendaId === session.active_agenda_id) {
+      if (votingTimerInterval) {
+        clearInterval(votingTimerInterval);
+        votingTimerInterval = null;
+      }
+      Database.updateSessionState(session.id, {
+        voting_status: 'idle',
+        voting_time_remaining: 30
+      });
+    }
     broadcastFullState();
   }
   res.json({ success: true, voting_status: 'idle' });
 });
 
 app.post('/api/voting/select-agenda', (req, res) => {
-  const { agendaId } = req.body;
+  const { agendaId } = req.body || {};
   const session = Database.getActiveSession();
-  if (session && agendaId) {
-    Database.updateSessionState(session.id, {
-      active_agenda_id: agendaId,
-      voting_status: 'idle'
-    });
-    broadcastFullState();
+  if (!session || !agendaId || !Database.getAgendaById(agendaId)) {
+    return res.status(400).json({ error: 'Không tìm thấy chỉ tiêu biểu quyết hợp lệ' });
   }
+  if (votingTimerInterval) {
+    clearInterval(votingTimerInterval);
+    votingTimerInterval = null;
+  }
+  Database.updateSessionState(session.id, {
+    active_agenda_id: agendaId,
+    voting_status: 'idle'
+  });
+  broadcastFullState();
   res.json({ success: true, active_agenda_id: agendaId });
 });
 
 // Đại biểu bỏ phiếu qua REST API (dự phòng song song với Socket)
 app.post('/api/vote', (req, res) => {
-  const { delegateId, agendaId, choice } = req.body;
+  const { delegateId, agendaId, choice } = req.body || {};
   const session = Database.getActiveSession();
   if (!session || session.voting_status !== 'voting') {
     return res.status(400).json({ error: 'Biểu quyết chưa mở hoặc đã kết thúc!' });
   }
 
+  if (!VALID_VOTE_CHOICES.has(choice)) {
+    return res.status(400).json({ error: 'Phương án biểu quyết không hợp lệ!' });
+  }
+
+  const delegate = delegateId ? Database.getDelegateById(delegateId) : null;
+  if (!delegate) {
+    return res.status(404).json({ error: 'Không tìm thấy thông tin đại biểu!' });
+  }
+
   const targetAgendaId = agendaId || session.active_agenda_id;
-  if (!targetAgendaId) {
+  if (!targetAgendaId || !Database.getAgendaById(targetAgendaId)) {
     return res.status(400).json({ error: 'Không xác định được chỉ tiêu cần biểu quyết!' });
   }
 
-  Database.updateDelegate(delegateId, { is_present: true });
+  if (!delegate.is_present) {
+    Database.updateDelegate(delegateId, { is_present: true });
+  }
   const vote = Database.castVote(targetAgendaId, delegateId, choice);
   console.log(`[Vote REST] Đại biểu ${delegateId} đã chọn ${choice} cho ${targetAgendaId}`);
   broadcastFullState();
@@ -466,7 +556,10 @@ app.post('/api/vote', (req, res) => {
 
 // Reset toàn bộ dữ liệu mẫu (cho việc demo / test)
 app.post('/api/reset-all', (req, res) => {
-  if (votingTimerInterval) clearInterval(votingTimerInterval);
+  if (votingTimerInterval) {
+    clearInterval(votingTimerInterval);
+    votingTimerInterval = null;
+  }
   Database.resetToDefault();
   broadcastFullState();
   res.json({ success: true, message: 'Đã khôi phục dữ liệu ban đầu!' });
@@ -484,8 +577,13 @@ app.get('/api/backup', (req, res) => {
 // Phục hồi dữ liệu từ file sao lưu (Restore JSON)
 app.post('/api/restore', (req, res) => {
   try {
+    if (votingTimerInterval) {
+      clearInterval(votingTimerInterval);
+      votingTimerInterval = null;
+    }
     const backupData = req.body;
     Database.restoreFullData(backupData);
+    resumeOrRecoverVotingTimer();
     broadcastFullState();
     res.json({ success: true, message: 'Đã khôi phục dữ liệu thành công!' });
   } catch (err) {
@@ -558,36 +656,48 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Duy trì heartbeat online liên tục từ Tablet
-  socket.on('delegate_heartbeat', ({ delegateId }) => {
+  // Duy trì heartbeat online liên tục từ Tablet (KHÔNG ghi đè điểm danh thủ công is_present)
+  socket.on('delegate_heartbeat', ({ delegateId } = {}) => {
     if (!delegateId) return;
+    const delegate = Database.getDelegateById(delegateId);
+    if (!delegate) return;
     if (!delegateSockets.has(delegateId)) {
       delegateSockets.set(delegateId, new Set());
     }
     delegateSockets.get(delegateId).add(socket.id);
     socket.delegateId = delegateId;
 
-    const delegate = Database.getDelegateById(delegateId);
-    if (delegate && (!delegate.is_online || !delegate.is_present)) {
-      Database.updateDelegate(delegateId, { is_online: true, is_present: true });
+    if (!delegate.is_online) {
+      Database.updateDelegate(delegateId, { is_online: true });
       broadcastFullState();
     }
   });
 
   // 2. Đại biểu thực hiện Biểu quyết (linh hoạt, tự động nhận đúng chỉ tiêu hiện hành)
-  socket.on('submit_vote', ({ delegateId, agendaId, choice }) => {
+  socket.on('submit_vote', ({ delegateId, agendaId, choice } = {}) => {
     const session = Database.getActiveSession();
     if (!session || session.voting_status !== 'voting') {
       return socket.emit('vote_error', { message: 'Biểu quyết chưa mở hoặc đã kết thúc!' });
     }
 
+    if (!VALID_VOTE_CHOICES.has(choice)) {
+      return socket.emit('vote_error', { message: 'Phương án biểu quyết không hợp lệ!' });
+    }
+
+    const delegate = delegateId ? Database.getDelegateById(delegateId) : null;
+    if (!delegate) {
+      return socket.emit('vote_error', { message: 'Không tìm thấy thông tin đại biểu!' });
+    }
+
     const targetAgendaId = agendaId || session.active_agenda_id;
-    if (!targetAgendaId) {
+    if (!targetAgendaId || !Database.getAgendaById(targetAgendaId)) {
       return socket.emit('vote_error', { message: 'Chưa có chỉ tiêu nào được mở biểu quyết!' });
     }
 
     // Đảm bảo đại biểu đang bỏ phiếu được xác nhận có mặt
-    Database.updateDelegate(delegateId, { is_present: true });
+    if (!delegate.is_present) {
+      Database.updateDelegate(delegateId, { is_present: true });
+    }
 
     const vote = Database.castVote(targetAgendaId, delegateId, choice);
     socket.emit('vote_success', { vote });
@@ -598,15 +708,14 @@ io.on('connection', (socket) => {
   });
 
   // 3. Admin: Bắt đầu biểu quyết (Start Voting)
-  socket.on('admin_start_voting', ({ agendaId, duration }) => {
+  socket.on('admin_start_voting', ({ agendaId, duration } = {}) => {
     const session = Database.getActiveSession();
     if (!session) return;
 
     const targetAgendaId = agendaId || session.active_agenda_id;
-    const votingDuration = duration || 30;
-    if (targetAgendaId) {
-      Database.updateAgenda(targetAgendaId, { status: 'voting' });
-    }
+    if (!targetAgendaId || !Database.getAgendaById(targetAgendaId)) return;
+    const votingDuration = parsePositiveInt(duration, 30, 5);
+    Database.updateAgenda(targetAgendaId, { status: 'voting' });
     Database.updateSessionState(session.id, {
       active_agenda_id: targetAgendaId,
       voting_status: 'voting',
@@ -622,7 +731,10 @@ io.on('connection', (socket) => {
 
   // 4. Admin: Khóa / Dừng biểu quyết thủ công
   socket.on('admin_lock_voting', () => {
-    if (votingTimerInterval) clearInterval(votingTimerInterval);
+    if (votingTimerInterval) {
+      clearInterval(votingTimerInterval);
+      votingTimerInterval = null;
+    }
     const session = Database.getActiveSession();
     if (!session) return;
 
@@ -630,7 +742,7 @@ io.on('connection', (socket) => {
       voting_status: 'locked',
       voting_time_remaining: 0
     });
-    if (session.active_agenda_id) {
+    if (session.active_agenda_id && Database.getAgendaById(session.active_agenda_id)) {
       Database.updateAgenda(session.active_agenda_id, { status: 'locked' });
     }
     console.log(`[Admin] Đã khóa biểu quyết.`);
@@ -638,11 +750,12 @@ io.on('connection', (socket) => {
   });
 
   // 5. Admin: Gia hạn thêm thời gian (+15s)
-  socket.on('admin_extend_time', ({ seconds = 15 }) => {
+  socket.on('admin_extend_time', ({ seconds = 15 } = {}) => {
     const session = Database.getActiveSession();
     if (!session || session.voting_status !== 'voting') return;
 
-    const newTime = session.voting_time_remaining + seconds;
+    const extraSeconds = parsePositiveInt(seconds, 15, 1);
+    const newTime = (parseInt(session.voting_time_remaining, 10) || 0) + extraSeconds;
     Database.updateSessionState(session.id, { voting_time_remaining: newTime });
     io.emit('timer_tick', { remaining: newTime });
     broadcastFullState();
@@ -653,10 +766,15 @@ io.on('connection', (socket) => {
     const session = Database.getActiveSession();
     if (!session) return;
 
+    if (votingTimerInterval) {
+      clearInterval(votingTimerInterval);
+      votingTimerInterval = null;
+    }
     Database.updateSessionState(session.id, {
-      voting_status: 'published'
+      voting_status: 'published',
+      voting_time_remaining: 0
     });
-    if (session.active_agenda_id) {
+    if (session.active_agenda_id && Database.getAgendaById(session.active_agenda_id)) {
       Database.updateAgenda(session.active_agenda_id, { status: 'published' });
     }
     console.log(`[Admin] Đã công bố kết quả lên màn hình trình chiếu.`);
@@ -664,25 +782,37 @@ io.on('connection', (socket) => {
   });
 
   // 7. Admin: Reset biểu quyết lại chỉ tiêu này
-  socket.on('admin_reset_agenda', ({ agendaId }) => {
-    if (votingTimerInterval) clearInterval(votingTimerInterval);
+  socket.on('admin_reset_agenda', ({ agendaId } = {}) => {
     const session = Database.getActiveSession();
     if (!session) return;
 
-    Database.resetVotesForAgenda(agendaId);
-    Database.updateSessionState(session.id, {
-      voting_status: 'idle',
-      voting_time_remaining: 30
-    });
-    console.log(`[Admin] Đã reset phiếu biểu quyết chỉ tiêu ${agendaId}`);
+    const targetAgendaId = agendaId || session.active_agenda_id;
+    if (targetAgendaId) {
+      Database.resetVotesForAgenda(targetAgendaId);
+    }
+    if (!targetAgendaId || targetAgendaId === session.active_agenda_id) {
+      if (votingTimerInterval) {
+        clearInterval(votingTimerInterval);
+        votingTimerInterval = null;
+      }
+      Database.updateSessionState(session.id, {
+        voting_status: 'idle',
+        voting_time_remaining: 30
+      });
+    }
+    console.log(`[Admin] Đã reset phiếu biểu quyết chỉ tiêu ${targetAgendaId}`);
     broadcastFullState();
   });
 
   // 8. Admin: Chuyển chỉ tiêu đang chọn
-  socket.on('admin_select_agenda', ({ agendaId }) => {
+  socket.on('admin_select_agenda', ({ agendaId } = {}) => {
     const session = Database.getActiveSession();
-    if (!session) return;
+    if (!session || !agendaId || !Database.getAgendaById(agendaId)) return;
 
+    if (votingTimerInterval) {
+      clearInterval(votingTimerInterval);
+      votingTimerInterval = null;
+    }
     Database.updateSessionState(session.id, {
       active_agenda_id: agendaId,
       voting_status: 'idle'
@@ -691,13 +821,21 @@ io.on('connection', (socket) => {
   });
 
   // 9. Admin: Cập nhật thông tin cuộc họp & tổng số đại biểu triệu tập qua Socket
-  socket.on('admin_update_session', (sessionData) => {
+  socket.on('admin_update_session', (sessionData = {}) => {
     const activeSession = Database.getActiveSession();
     if (!activeSession) return;
 
     const updates = {};
-    if (sessionData.name !== undefined) updates.name = String(sessionData.name).trim();
-    if (sessionData.total_delegates !== undefined) updates.total_delegates = parseInt(sessionData.total_delegates, 10);
+    if (sessionData.name !== undefined) {
+      const trimmedName = String(sessionData.name).trim();
+      if (trimmedName) updates.name = trimmedName;
+    }
+    if (sessionData.total_delegates !== undefined) {
+      const parsedTotal = parseInt(sessionData.total_delegates, 10);
+      if (Number.isFinite(parsedTotal) && parsedTotal >= 1) {
+        updates.total_delegates = parsedTotal;
+      }
+    }
     if (sessionData.location !== undefined) updates.location = String(sessionData.location).trim();
     if (sessionData.date !== undefined) updates.date = String(sessionData.date).trim();
 
@@ -707,14 +845,21 @@ io.on('connection', (socket) => {
   });
 
   // 10. Admin: Xóa chỉ tiêu qua Socket
-  socket.on('admin_delete_agenda', ({ agendaId }) => {
+  socket.on('admin_delete_agenda', ({ agendaId } = {}) => {
+    if (!agendaId) return;
+    const session = Database.getActiveSession();
+    if (session && session.active_agenda_id === agendaId && votingTimerInterval) {
+      clearInterval(votingTimerInterval);
+      votingTimerInterval = null;
+    }
     Database.deleteAgenda(agendaId);
     console.log(`[Admin Socket] Đã xóa chỉ tiêu ${agendaId}`);
     broadcastFullState();
   });
 
   // 11. Admin: Thêm chỉ tiêu qua Socket
-  socket.on('admin_create_agenda', (agendaData) => {
+  socket.on('admin_create_agenda', (agendaData = {}) => {
+    if (!agendaData.title || !String(agendaData.title).trim()) return;
     const session = Database.getActiveSession();
     Database.createAgenda({
       ...agendaData,
@@ -725,14 +870,16 @@ io.on('connection', (socket) => {
   });
 
   // 12. Admin: Xóa đại biểu qua Socket
-  socket.on('admin_delete_delegate', ({ delegateId }) => {
+  socket.on('admin_delete_delegate', ({ delegateId } = {}) => {
+    if (!delegateId) return;
     Database.deleteDelegate(delegateId);
     console.log(`[Admin Socket] Đã xóa đại biểu ${delegateId}`);
     broadcastFullState();
   });
 
   // 13. Admin: Thêm đại biểu qua Socket
-  socket.on('admin_create_delegate', (delegateData) => {
+  socket.on('admin_create_delegate', (delegateData = {}) => {
+    if (!delegateData.name || !String(delegateData.name).trim()) return;
     const session = Database.getActiveSession();
     Database.addDelegate({
       ...delegateData,
@@ -743,7 +890,8 @@ io.on('connection', (socket) => {
   });
 
   // 14. Admin: Toggle điểm danh đại biểu qua Socket (chấp nhận trạng thái mong muốn rõ ràng)
-  socket.on('admin_toggle_present', ({ delegateId, is_present }) => {
+  socket.on('admin_toggle_present', ({ delegateId, is_present } = {}) => {
+    if (!delegateId) return;
     const delegate = Database.getDelegateById(delegateId);
     if (delegate) {
       const targetState = (is_present !== undefined) ? Boolean(is_present) : !delegate.is_present;
@@ -810,13 +958,17 @@ server.listen(PORT, '0.0.0.0', async () => {
 
   // Tự động kết nối Cloud Database (TiDB Cloud MySQL, PostgreSQL Neon/Supabase hoặc MongoDB Atlas)
   try {
-    let connected = await Database.initMysql(3, 1200);
+    let connected = false;
+    if (Database.hasMysqlConfig()) {
+      connected = await Database.initMysql(3, 1200);
+    }
     if (!connected && process.env.DATABASE_URL && process.env.DATABASE_URL.startsWith('postgres')) {
       connected = await Database.initPg();
     }
     if (!connected && process.env.MONGODB_URI) {
       connected = await Database.initMongo();
     }
+    resumeOrRecoverVotingTimer();
     broadcastFullState();
   } catch (e) {
     console.error('Lỗi khởi động cơ sở dữ liệu cloud:', e);

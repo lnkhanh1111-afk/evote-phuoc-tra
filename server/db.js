@@ -133,10 +133,50 @@ let memoryDb = null;
 let isWriting = false;
 let hasPendingWrite = false;
 
+// Các helper chuyển đổi số an toàn (tránh lỗi 0 || 30 = 30 hoặc NaN)
+function toIntOrDefault(val, fallback) {
+  const parsed = parseInt(val, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function toPositiveIntOrDefault(val, fallback) {
+  const parsed = parseInt(val, 10);
+  return (Number.isFinite(parsed) && parsed > 0) ? parsed : fallback;
+}
+
+function toRatioOrDefault(val, fallback = 0.5) {
+  const parsed = parseFloat(val);
+  return (Number.isFinite(parsed) && parsed > 0 && parsed <= 1) ? parsed : fallback;
+}
+
+function safeDecodeURIComponent(str) {
+  try {
+    return decodeURIComponent(str);
+  } catch (e) {
+    return str;
+  }
+}
+
+function cloneDbSnapshot(data) {
+  return JSON.parse(JSON.stringify(data));
+}
+
+function saveLocalFileOnly(data) {
+  try {
+    const tempFile = `${DB_FILE}.tmp`;
+    fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tempFile, DB_FILE);
+  } catch (error) {
+    console.error("Lỗi ghi file cơ sở dữ liệu cục bộ:", error);
+  }
+}
+
 // Tích hợp Cloud Database MongoDB Atlas (Lưu trữ vĩnh viễn không bao giờ mất trên Cloud Render)
 let mongoClient = null;
 let mongoCollection = null;
 let isMongoConnected = false;
+let isMongoSyncing = false;
+let hasPendingMongoSync = false;
 
 async function initMongo() {
   const uri = process.env.MONGODB_URI;
@@ -161,8 +201,8 @@ async function initMongo() {
     // Nạp dữ liệu từ Cloud vào bộ nhớ RAM
     const cloudDoc = await mongoCollection.findOne({ _id: 'current_meeting_state' });
     if (cloudDoc && cloudDoc.data) {
-      memoryDb = cloudDoc.data;
-      saveDbImmediate(memoryDb);
+      memoryDb = normalizeDb(cloudDoc.data);
+      saveLocalFileOnly(memoryDb);
       console.log('✓ Đã đồng bộ dữ liệu phiên họp từ Cloud MongoDB Atlas vào RAM.');
     } else {
       await mongoCollection.updateOne(
@@ -182,18 +222,33 @@ async function initMongo() {
 
 function syncToMongoAsync(data) {
   if (!isMongoConnected || !mongoCollection) return;
+  if (isMongoSyncing) {
+    hasPendingMongoSync = true;
+    return;
+  }
+  isMongoSyncing = true;
+  hasPendingMongoSync = false;
+  const snapshot = cloneDbSnapshot(data || memoryDb);
+
   mongoCollection.updateOne(
     { _id: 'current_meeting_state' },
-    { $set: { data: data, updatedAt: new Date() } },
+    { $set: { data: snapshot, updatedAt: new Date() } },
     { upsert: true }
   ).catch(err => {
     console.error('Lỗi sync Cloud MongoDB:', err.message);
+  }).finally(() => {
+    isMongoSyncing = false;
+    if (hasPendingMongoSync && memoryDb) {
+      syncToMongoAsync(memoryDb);
+    }
   });
 }
 
 // Tích hợp Cloud PostgreSQL (Neon.tech / Supabase qua biến môi trường DATABASE_URL)
 let pgPool = null;
 let isPgConnected = false;
+let isPgSyncing = false;
+let hasPendingPgSync = false;
 
 async function initPg() {
   const uri = process.env.DATABASE_URL;
@@ -221,8 +276,8 @@ async function initPg() {
 
     const res = await pgPool.query(`SELECT data FROM meeting_state WHERE id = 'current_meeting_state';`);
     if (res.rows.length > 0 && res.rows[0].data) {
-      memoryDb = res.rows[0].data;
-      saveDbImmediate(memoryDb);
+      memoryDb = normalizeDb(res.rows[0].data);
+      saveLocalFileOnly(memoryDb);
       console.log('✓ Đã đồng bộ dữ liệu phiên họp từ Cloud PostgreSQL vào RAM.');
     } else {
       await pgPool.query(
@@ -242,18 +297,34 @@ async function initPg() {
 
 function syncToPgAsync(data) {
   if (!isPgConnected || !pgPool) return;
+  if (isPgSyncing) {
+    hasPendingPgSync = true;
+    return;
+  }
+  isPgSyncing = true;
+  hasPendingPgSync = false;
+  const serialized = JSON.stringify(data || memoryDb);
+
   pgPool.query(
     `INSERT INTO meeting_state (id, data, updated_at) VALUES ('current_meeting_state', $1, NOW())
      ON CONFLICT (id) DO UPDATE SET data = $1, updated_at = NOW();`,
-    [JSON.stringify(data)]
+    [serialized]
   ).catch(err => {
     console.error('Lỗi sync Cloud PostgreSQL:', err.message);
+  }).finally(() => {
+    isPgSyncing = false;
+    if (hasPendingPgSync && memoryDb) {
+      syncToPgAsync(memoryDb);
+    }
   });
 }
 
 // Tích hợp TiDB Cloud Serverless (MySQL 5GB miễn phí vĩnh viễn qua TIDB_URL hoặc TIDB_HOST hoặc DATABASE_URL bắt đầu bằng mysql)
 let mysqlPool = null;
 let isMysqlConnected = false;
+let isMysqlSyncing = false;
+let hasPendingMysqlSync = false;
+let mysqlSyncTimer = null;
 let mysqlActiveDb = 'test';
 let lastDatabaseError = null;
 
@@ -270,10 +341,10 @@ function parseMysqlUri(rawUri) {
     const hostDbPart = pathPart.substring(atIndex + 1);
     const cIndex = credPart.indexOf(':');
     if (cIndex !== -1) {
-      user = decodeURIComponent(credPart.substring(0, cIndex));
-      password = decodeURIComponent(credPart.substring(cIndex + 1));
+      user = safeDecodeURIComponent(credPart.substring(0, cIndex));
+      password = safeDecodeURIComponent(credPart.substring(cIndex + 1));
     } else {
-      user = decodeURIComponent(credPart);
+      user = safeDecodeURIComponent(credPart);
     }
     const slashIndex = hostDbPart.indexOf('/');
     let hostPortPart = slashIndex !== -1 ? hostDbPart.substring(0, slashIndex) : hostDbPart;
@@ -284,16 +355,16 @@ function parseMysqlUri(rawUri) {
     const pIndex = hostPortPart.indexOf(':');
     if (pIndex !== -1) {
       host = hostPortPart.substring(0, pIndex);
-      port = parseInt(hostPortPart.substring(pIndex + 1), 10) || 4000;
+      port = toPositiveIntOrDefault(hostPortPart.substring(pIndex + 1), 4000);
     } else {
       host = hostPortPart;
     }
   }
-  return { user, password, host, port, database: database || 'test' };
+  const safeDb = (database || 'test').replace(/`/g, '').trim() || 'test';
+  return { user, password, host, port, database: safeDb };
 }
 
-async function initMysql(retries = 3, delayMs = 1500) {
-  // Tự động nạp file cấu hình cloud đã lưu nếu biến môi trường chưa có
+function loadSavedCloudConfig() {
   const cloudConfigPath = path.join(DATA_DIR, 'cloud_config.json');
   if (fs.existsSync(cloudConfigPath)) {
     try {
@@ -303,6 +374,23 @@ async function initMysql(retries = 3, delayMs = 1500) {
       }
     } catch (e) {}
   }
+}
+
+function hasMysqlConfig() {
+  loadSavedCloudConfig();
+  const uri = process.env.TIDB_URL ||
+              process.env.TIDB_URI ||
+              process.env.MYSQL_URL ||
+              process.env.MYSQL_URI ||
+              process.env.TIDB_CONNECTION_STRING ||
+              (process.env.DATABASE_URL && !process.env.DATABASE_URL.startsWith('postgres') && !process.env.DATABASE_URL.startsWith('mongodb') ? process.env.DATABASE_URL : null);
+  const host = process.env.TIDB_HOST || process.env.MYSQL_HOST;
+  return Boolean(uri || (host && host !== 'localhost'));
+}
+
+async function initMysql(retries = 3, delayMs = 1500) {
+  // Tự động nạp file cấu hình cloud đã lưu nếu biến môi trường chưa có
+  loadSavedCloudConfig();
 
   const uri = process.env.TIDB_URL || 
               process.env.TIDB_URI || 
@@ -312,7 +400,7 @@ async function initMysql(retries = 3, delayMs = 1500) {
               (process.env.DATABASE_URL && !process.env.DATABASE_URL.startsWith('postgres') && !process.env.DATABASE_URL.startsWith('mongodb') ? process.env.DATABASE_URL : null);
 
   let host = process.env.TIDB_HOST || process.env.MYSQL_HOST;
-  let port = parseInt(process.env.TIDB_PORT || process.env.MYSQL_PORT, 10) || 4000;
+  let port = toPositiveIntOrDefault(process.env.TIDB_PORT || process.env.MYSQL_PORT, 4000);
   let user = process.env.TIDB_USER || process.env.MYSQL_USER;
   let password = process.env.TIDB_PASSWORD || process.env.MYSQL_PASSWORD;
   let database = process.env.TIDB_DATABASE || process.env.MYSQL_DATABASE || 'test';
@@ -331,7 +419,7 @@ async function initMysql(retries = 3, delayMs = 1500) {
     return false;
   }
 
-  mysqlActiveDb = database || 'test';
+  mysqlActiveDb = (database || 'test').replace(/`/g, '').trim() || 'test';
 
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
@@ -472,32 +560,32 @@ async function initMysql(retries = 3, delayMs = 1500) {
             });
           }
 
-          memoryDb = {
+          memoryDb = normalizeDb({
             sessions: sessions.map(s => ({
               id: s.id,
               name: s.name,
               session_code: s.session_code || '',
               location: s.location || '',
               date: s.date || '',
-              total_delegates: parseInt(s.total_delegates, 10) || 17,
+              total_delegates: toPositiveIntOrDefault(s.total_delegates, 17),
               is_active: Boolean(s.is_active),
               active_agenda_id: s.active_agenda_id || null,
               voting_status: s.voting_status || 'idle',
-              voting_time_remaining: parseInt(s.voting_time_remaining, 10) || 30,
-              voting_duration: parseInt(s.voting_duration, 10) || 30,
+              voting_time_remaining: Math.max(0, toIntOrDefault(s.voting_time_remaining, 30)),
+              voting_duration: toPositiveIntOrDefault(s.voting_duration, 30),
               voting_started_at: s.voting_started_at || null,
               created_at: s.created_at || new Date().toISOString()
             })),
             agendas: agendas.map(a => ({
               id: a.id,
               session_id: a.session_id,
-              order_num: parseInt(a.order_num, 10) || 1,
+              order_num: toPositiveIntOrDefault(a.order_num, 1),
               code: a.code || '',
               title: a.title,
               description: a.description || '',
-              default_duration: parseInt(a.default_duration, 10) || 30,
+              default_duration: toPositiveIntOrDefault(a.default_duration, 30),
               status: a.status || 'pending',
-              required_ratio: parseFloat(a.required_ratio) || 0.5
+              required_ratio: toRatioOrDefault(a.required_ratio, 0.5)
             })),
             delegates: delegates.map(d => ({
               id: d.id,
@@ -518,9 +606,9 @@ async function initMysql(retries = 3, delayMs = 1500) {
               voted_at: v.voted_at || new Date().toISOString()
             })),
             configs: Object.keys(loadedConfigs).length > 0 ? loadedConfigs : (INITIAL_DATA.configs || {})
-          };
+          });
 
-          saveDbImmediate(memoryDb);
+          saveLocalFileOnly(memoryDb);
           console.log(`✓ [TiDB Cloud] Đã phục hồi dữ liệu từ các bảng chức năng: ${memoryDb.sessions.length} phiên họp, ${memoryDb.agendas.length} chỉ tiêu, ${memoryDb.delegates.length} đại biểu.`);
         } else {
           const [legacyRows] = await mysqlPool.query(
@@ -534,9 +622,9 @@ async function initMysql(retries = 3, delayMs = 1500) {
             baseData = memoryDb || readDb();
             console.log('✓ [TiDB Cloud] Khởi tạo dữ liệu mẫu lần đầu vào các bảng chức năng...');
           }
-          memoryDb = baseData;
-          await syncToMysqlDirect(baseData);
-          saveDbImmediate(memoryDb);
+          memoryDb = normalizeDb(baseData);
+          await syncToMysqlDirect(memoryDb);
+          saveLocalFileOnly(memoryDb);
         }
       } catch (hydrationErr) {
         console.warn('Lỗi hydration dữ liệu (giữ nguyên cache RAM):', hydrationErr.message);
@@ -590,12 +678,12 @@ async function syncToMysqlDirect(data) {
           s.session_code || '',
           s.location || '',
           s.date || '',
-          parseInt(s.total_delegates, 10) || 17,
+          parseInt(s.total_delegates, 10) > 0 ? parseInt(s.total_delegates, 10) : 17,
           s.is_active ? 1 : 0,
           s.active_agenda_id || null,
           s.voting_status || 'idle',
-          parseInt(s.voting_time_remaining, 10) || 30,
-          parseInt(s.voting_duration, 10) || 30,
+          Math.max(0, toIntOrDefault(s.voting_time_remaining, 30)),
+          toPositiveIntOrDefault(s.voting_duration, 30),
           s.voting_started_at || null,
           s.created_at || new Date().toISOString()
         ]);
@@ -630,13 +718,13 @@ async function syncToMysqlDirect(data) {
           `, [
             a.id,
             a.session_id || null,
-            parseInt(a.order_num, 10) || 1,
+            toPositiveIntOrDefault(a.order_num, 1),
             a.code || '',
             a.title || '',
             a.description || '',
-            parseInt(a.default_duration, 10) || 30,
+            toPositiveIntOrDefault(a.default_duration, 30),
             a.status || 'pending',
-            parseFloat(a.required_ratio) || 0.5
+            toRatioOrDefault(a.required_ratio, 0.5)
           ]);
         }
 
@@ -738,33 +826,72 @@ async function syncToMysqlDirect(data) {
   }
 }
 
+function flushMysqlSyncQueue() {
+  if (!isMysqlConnected || !mysqlPool || !memoryDb) return;
+  if (isMysqlSyncing) {
+    hasPendingMysqlSync = true;
+    return;
+  }
+  isMysqlSyncing = true;
+  hasPendingMysqlSync = false;
+  const snapshot = cloneDbSnapshot(memoryDb);
+
+  syncToMysqlDirect(snapshot).catch(err => {
+    console.error('Lỗi sync async TiDB Cloud:', err.message);
+  }).finally(() => {
+    isMysqlSyncing = false;
+    if (hasPendingMysqlSync && isMysqlConnected && mysqlPool && memoryDb) {
+      if (mysqlSyncTimer) clearTimeout(mysqlSyncTimer);
+      mysqlSyncTimer = setTimeout(() => {
+        mysqlSyncTimer = null;
+        flushMysqlSyncQueue();
+      }, 150);
+    }
+  });
+}
+
 function syncToMysqlAsync(data) {
   if (!isMysqlConnected || !mysqlPool) return;
-  setImmediate(() => {
-    syncToMysqlDirect(data).catch(err => {
-      console.error('Lỗi sync async TiDB Cloud:', err.message);
-    });
-  });
+  if (mysqlSyncTimer) clearTimeout(mysqlSyncTimer);
+  mysqlSyncTimer = setTimeout(() => {
+    mysqlSyncTimer = null;
+    flushMysqlSyncQueue();
+  }, 150);
+}
+
+function normalizeDb(raw) {
+  const base = (raw && typeof raw === 'object') ? raw : {};
+  return {
+    sessions: Array.isArray(base.sessions) ? base.sessions : JSON.parse(JSON.stringify(INITIAL_DATA.sessions)),
+    delegates: Array.isArray(base.delegates) ? base.delegates : [],
+    agendas: Array.isArray(base.agendas) ? base.agendas : [],
+    votes: Array.isArray(base.votes) ? base.votes : [],
+    configs: (base.configs && typeof base.configs === 'object' && !Array.isArray(base.configs))
+      ? base.configs
+      : JSON.parse(JSON.stringify(INITIAL_DATA.configs || {}))
+  };
 }
 
 // Đọc dữ liệu (ưu tiên bộ nhớ RAM siêu tốc, 0ms, không nghẽn I/O ổ đĩa)
 function readDb() {
   if (memoryDb) {
-    if (!memoryDb.configs) memoryDb.configs = JSON.parse(JSON.stringify(INITIAL_DATA.configs || {}));
+    if (!Array.isArray(memoryDb.sessions)) memoryDb.sessions = JSON.parse(JSON.stringify(INITIAL_DATA.sessions));
+    if (!Array.isArray(memoryDb.delegates)) memoryDb.delegates = [];
+    if (!Array.isArray(memoryDb.agendas)) memoryDb.agendas = [];
+    if (!Array.isArray(memoryDb.votes)) memoryDb.votes = [];
+    if (!memoryDb.configs || typeof memoryDb.configs !== 'object') {
+      memoryDb.configs = JSON.parse(JSON.stringify(INITIAL_DATA.configs || {}));
+    }
     return memoryDb;
   }
   try {
     if (!fs.existsSync(DB_FILE)) {
       memoryDb = JSON.parse(JSON.stringify(INITIAL_DATA));
-      saveDbImmediate(memoryDb);
+      saveLocalFileOnly(memoryDb);
       return memoryDb;
     }
     const content = fs.readFileSync(DB_FILE, 'utf8');
-    memoryDb = JSON.parse(content);
-    if (!memoryDb.configs) {
-      memoryDb.configs = JSON.parse(JSON.stringify(INITIAL_DATA.configs || {}));
-      saveDbImmediate(memoryDb);
-    }
+    memoryDb = normalizeDb(JSON.parse(content));
     return memoryDb;
   } catch (error) {
     console.error("Lỗi đọc cơ sở dữ liệu:", error);
@@ -774,27 +901,16 @@ function readDb() {
 }
 
 // Ghi đĩa đồng bộ tức thì (dùng khi khởi tạo hoặc reset)
-function saveDbImmediate(data) {
-  try {
-    const tempFile = `${DB_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(tempFile, DB_FILE);
+function saveDbImmediate(data, options = {}) {
+  saveLocalFileOnly(data);
+  if (!options.skipCloudSync) {
     syncToMongoAsync(data);
     syncToPgAsync(data);
     syncToMysqlAsync(data);
-  } catch (error) {
-    console.error("Lỗi ghi cơ sở dữ liệu tức thì:", error);
   }
 }
 
-// Ghi dữ liệu an toàn theo hàng đợi (Serialized Async Queue)
-// Đảm bảo khi 18+ đại biểu cùng bấm biểu quyết ở cùng 1 tích tắc, không bị xung đột khóa file (EBUSY) trên Windows/Linux
-function writeDb(data) {
-  memoryDb = data; // Cập nhật ngay lập tức trong RAM (đơn luồng Node.js không bao giờ race condition)
-  syncToMongoAsync(data); // Tự động đồng bộ lên Cloud MongoDB Atlas
-  syncToPgAsync(data); // Tự động đồng bộ lên Cloud PostgreSQL (Neon/Supabase)
-  syncToMysqlAsync(data); // Tự động đồng bộ lên Cloud TiDB (MySQL)
-
+function scheduleFileWrite() {
   if (isWriting) {
     hasPendingWrite = true;
     return;
@@ -814,10 +930,22 @@ function writeDb(data) {
     } finally {
       isWriting = false;
       if (hasPendingWrite) {
-        writeDb(memoryDb);
+        scheduleFileWrite();
       }
     }
   });
+}
+
+// Ghi dữ liệu an toàn theo hàng đợi (Serialized Async Queue)
+// Đảm bảo khi 18+ đại biểu cùng bấm biểu quyết ở cùng 1 tích tắc, không bị xung đột khóa file (EBUSY) trên Windows/Linux
+function writeDb(data, options = {}) {
+  memoryDb = data; // Cập nhật ngay lập tức trong RAM (đơn luồng Node.js không bao giờ race condition)
+  if (!options.skipCloudSync) {
+    syncToMongoAsync(data); // Tự động đồng bộ lên Cloud MongoDB Atlas
+    syncToPgAsync(data); // Tự động đồng bộ lên Cloud PostgreSQL (Neon/Supabase)
+    syncToMysqlAsync(data); // Tự động đồng bộ lên Cloud TiDB (MySQL)
+  }
+  scheduleFileWrite();
 }
 
 class Database {
@@ -867,12 +995,12 @@ class Database {
     return this.getActiveSession();
   }
 
-  static updateSessionState(sessionId, updateFields) {
+  static updateSessionState(sessionId, updateFields, options = {}) {
     const db = readDb();
     const session = db.sessions.find(s => s.id === sessionId);
     if (session) {
       Object.assign(session, updateFields);
-      writeDb(db);
+      writeDb(db, options);
     }
     return session;
   }
@@ -900,15 +1028,25 @@ class Database {
 
   static addDelegate(delegateData) {
     const db = readDb();
+    if (delegateData.id) {
+      const existingById = db.delegates.find(d => d.id === delegateData.id);
+      if (existingById) return existingById;
+    }
+    const maxSeatNum = db.delegates.reduce((max, d) => {
+      const match = String(d.seat_number || '').match(/(\d+)/);
+      const num = match ? parseInt(match[1], 10) : 0;
+      return num > max ? num : max;
+    }, 0);
+    const nextSeat = `ĐB-${String(maxSeatNum + 1).padStart(2, '0')}`;
     const newDelegate = {
-      id: uuidv4(),
-      session_id: delegateData.session_id,
-      seat_number: delegateData.seat_number || `ĐB-${db.delegates.length + 1}`,
-      name: delegateData.name,
-      title: delegateData.title || "Đại biểu HĐND",
-      group_name: delegateData.group_name || "Tổ đại biểu",
-      pin: delegateData.pin || Math.floor(1000 + Math.random() * 9000).toString(),
-      is_present: delegateData.is_present !== undefined ? delegateData.is_present : true,
+      id: delegateData.id || uuidv4(),
+      session_id: delegateData.session_id || (this.getActiveSession()?.id ?? null),
+      seat_number: (delegateData.seat_number && String(delegateData.seat_number).trim()) || nextSeat,
+      name: String(delegateData.name || '').trim(),
+      title: (delegateData.title && String(delegateData.title).trim()) || "Đại biểu HĐND",
+      group_name: (delegateData.group_name && String(delegateData.group_name).trim()) || "Tổ đại biểu",
+      pin: (delegateData.pin && String(delegateData.pin).trim()) || Math.floor(1000 + Math.random() * 9000).toString(),
+      is_present: delegateData.is_present !== undefined ? Boolean(delegateData.is_present) : true,
       is_online: false
     };
     db.delegates.push(newDelegate);
@@ -932,7 +1070,7 @@ class Database {
       }
     });
     writeDb(db);
-    return db.delegates;
+    return db.delegates.filter(d => !sessionId || !d.session_id || d.session_id === sessionId);
   }
 
   // --- AGENDAS ---
@@ -950,17 +1088,27 @@ class Database {
 
   static createAgenda(agendaData) {
     const db = readDb();
-    const existing = db.agendas.filter(a => a.session_id === agendaData.session_id);
+    if (agendaData.id) {
+      const existingById = db.agendas.find(a => a.id === agendaData.id);
+      if (existingById) return existingById;
+    }
+    const targetSessionId = agendaData.session_id || (this.getActiveSession()?.id ?? null);
+    const existing = db.agendas.filter(a => !targetSessionId || !a.session_id || a.session_id === targetSessionId);
+    const maxOrder = existing.reduce((max, a) => {
+      const num = parseInt(a.order_num, 10) || 0;
+      return num > max ? num : max;
+    }, 0);
+    const nextOrder = toPositiveIntOrDefault(agendaData.order_num, maxOrder + 1);
     const newAgenda = {
-      id: uuidv4(),
-      session_id: agendaData.session_id,
-      order_num: agendaData.order_num || (existing.length + 1),
-      code: agendaData.code || `NQ-0${existing.length + 1}/NQ-HĐND`,
-      title: agendaData.title,
-      description: agendaData.description || "",
-      default_duration: parseInt(agendaData.default_duration, 10) || 30,
+      id: agendaData.id || uuidv4(),
+      session_id: targetSessionId,
+      order_num: nextOrder,
+      code: (agendaData.code && String(agendaData.code).trim()) || `NQ-${String(nextOrder).padStart(2, '0')}/NQ-HĐND`,
+      title: String(agendaData.title || '').trim(),
+      description: String(agendaData.description || '').trim(),
+      default_duration: toPositiveIntOrDefault(agendaData.default_duration, 30),
       status: "pending",
-      required_ratio: parseFloat(agendaData.required_ratio) || 0.5
+      required_ratio: toRatioOrDefault(agendaData.required_ratio, 0.5)
     };
     db.agendas.push(newAgenda);
     writeDb(db);
@@ -984,9 +1132,12 @@ class Database {
     // Nếu kỳ họp đang chọn chỉ tiêu này thì chuyển sang chỉ tiêu kế tiếp hoặc null
     db.sessions.forEach(s => {
       if (s.active_agenda_id === id) {
-        const remaining = db.agendas.filter(a => a.session_id === s.id);
+        const remaining = db.agendas
+          .filter(a => !a.session_id || a.session_id === s.id)
+          .sort((a, b) => (a.order_num || 0) - (b.order_num || 0));
         s.active_agenda_id = remaining.length > 0 ? remaining[0].id : null;
         s.voting_status = 'idle';
+        s.voting_time_remaining = 30;
       }
     });
     writeDb(db);
@@ -995,6 +1146,8 @@ class Database {
 
   // --- VOTES ---
   static castVote(agendaId, delegateId, choice) {
+    const VALID_CHOICES = ['agree', 'disagree', 'neutral'];
+    if (!VALID_CHOICES.includes(choice)) return null;
     const db = readDb();
     // Kiểm tra xem đại biểu đã vote nội dung này chưa, nếu rồi thì cập nhật
     let vote = db.votes.find(v => v.agenda_id === agendaId && v.delegate_id === delegateId);
@@ -1075,18 +1228,28 @@ class Database {
       };
     }
 
+    // Lọc chỉ giữ phiếu hợp lệ của đại biểu thuộc kỳ họp & khử trùng theo delegate_id
+    const delegateIdSet = new Set(delegates.map(d => d.id));
+    const voteMap = new Map();
+    votes.forEach(v => {
+      if (delegateIdSet.has(v.delegate_id)) {
+        voteMap.set(v.delegate_id, v);
+      }
+    });
+    const validVotes = Array.from(voteMap.values());
+
     let agreeCount = 0;
     let disagreeCount = 0;
     let neutralCount = 0;
 
-    votes.forEach(v => {
+    validVotes.forEach(v => {
       if (v.choice === 'agree') agreeCount++;
       else if (v.choice === 'disagree') disagreeCount++;
       else if (v.choice === 'neutral') neutralCount++;
     });
 
-    const totalVoted = votes.length;
-    const notVotedCount = Math.max(0, presentDelegates - totalVoted);
+    const totalVoted = validVotes.length;
+    const notVotedCount = delegates.filter(d => d.is_present && !voteMap.has(d.id)).length;
 
     // Tỷ lệ phần trăm tính trên số ĐB có mặt
     const agreePercentPresent = presentDelegates > 0 ? ((agreeCount / presentDelegates) * 100).toFixed(1) : "0.0";
@@ -1095,12 +1258,18 @@ class Database {
 
     // Tỷ lệ phần trăm tính trên TỔNG SỐ ĐẠI BIỂU TRIỆU TẬP (Cơ sở pháp lý HĐND)
     const agreePercentTotal = totalDelegates > 0 ? ((agreeCount / totalDelegates) * 100).toFixed(1) : "0.0";
-    const requiredRatio = (agenda && agenda.required_ratio) || 0.5;
-    const isPassed = (agreeCount / totalDelegates) > requiredRatio; // Quá nửa tổng số ĐB triệu tập
+    const requiredRatio = toRatioOrDefault(agenda && agenda.required_ratio, 0.5);
+    // Phân biệt đúng: >= 2/3 ("ít nhất 2/3 tổng số ĐB") vs > 50% ("quá nửa tổng số ĐB")
+    const isTwoThirds = requiredRatio >= 0.66 && requiredRatio <= 0.67;
+    const isPassed = totalDelegates > 0 && (
+      isTwoThirds
+        ? (agreeCount * 3 >= totalDelegates * 2)
+        : (agreeCount > totalDelegates * requiredRatio)
+    );
 
     // Chi tiết từng đại biểu và trạng thái biểu quyết
     const delegateVotingStatus = delegates.map(d => {
-      const voteItem = votes.find(v => v.delegate_id === d.id);
+      const voteItem = voteMap.get(d.id);
       return {
         id: d.id,
         seat_number: d.seat_number,
@@ -1149,10 +1318,21 @@ class Database {
 
   // Khôi phục toàn bộ dữ liệu từ bản sao lưu
   static restoreFullData(backupData) {
-    if (!backupData || !Array.isArray(backupData.sessions) || !Array.isArray(backupData.delegates) || !Array.isArray(backupData.agendas)) {
+    if (
+      !backupData ||
+      !Array.isArray(backupData.sessions) ||
+      backupData.sessions.length === 0 ||
+      !Array.isArray(backupData.delegates) ||
+      !Array.isArray(backupData.agendas)
+    ) {
       throw new Error("Dữ liệu sao lưu không đúng cấu trúc!");
     }
-    memoryDb = JSON.parse(JSON.stringify(backupData));
+    const normalized = normalizeDb(cloneDbSnapshot(backupData));
+    normalized.delegates.forEach(d => {
+      d.is_online = false;
+      delete d.socket_id;
+    });
+    memoryDb = normalized;
     saveDbImmediate(memoryDb);
     return true;
   }
@@ -1216,16 +1396,32 @@ class Database {
 
   static async connectCustom(rawUri) {
     if (!rawUri || typeof rawUri !== 'string') throw new Error('Vui lòng nhập chuỗi kết nối hợp lệ');
-    process.env.TIDB_URL = rawUri.trim();
-    try {
-      fs.writeFileSync(path.join(DATA_DIR, 'cloud_config.json'), JSON.stringify({ TIDB_URL: rawUri.trim() }, null, 2), 'utf8');
-    } catch (e) {}
+    const trimmed = rawUri.trim();
+    if (/^(postgres|postgresql|mongodb|mongodb\+srv):\/\//i.test(trimmed)) {
+      throw new Error('Ô này chỉ hỗ trợ chuỗi kết nối TiDB Cloud / MySQL (mysql://...). Đối với PostgreSQL hoặc MongoDB vui lòng cấu hình qua biến môi trường DATABASE_URL / MONGODB_URI.');
+    }
+
+    const previousUri = process.env.TIDB_URL;
+    process.env.TIDB_URL = trimmed;
 
     const success = await initMysql(3, 1200);
     if (!success) {
+      if (previousUri !== undefined) {
+        process.env.TIDB_URL = previousUri;
+      } else {
+        delete process.env.TIDB_URL;
+      }
       throw new Error(lastDatabaseError || 'Không thể kết nối tới cơ sở dữ liệu với thông tin đã cung cấp');
     }
+
+    try {
+      fs.writeFileSync(path.join(DATA_DIR, 'cloud_config.json'), JSON.stringify({ TIDB_URL: trimmed }, null, 2), 'utf8');
+    } catch (e) {}
     return true;
+  }
+
+  static hasMysqlConfig() {
+    return hasMysqlConfig();
   }
 
   static initMongo() {
