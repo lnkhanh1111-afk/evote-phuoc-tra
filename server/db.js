@@ -1115,14 +1115,57 @@ class Database {
     return newAgenda;
   }
 
-  static updateAgenda(id, updates) {
+  static updateAgenda(id, updates = {}) {
     const db = readDb();
     const agenda = db.agendas.find(a => a.id === id);
     if (agenda) {
-      Object.assign(agenda, updates);
+      if (updates.title !== undefined) agenda.title = String(updates.title).trim();
+      if (updates.code !== undefined) agenda.code = String(updates.code).trim();
+      if (updates.description !== undefined) agenda.description = String(updates.description).trim();
+      if (updates.default_duration !== undefined) {
+        agenda.default_duration = Math.max(5, toPositiveIntOrDefault(updates.default_duration, agenda.default_duration || 30));
+      }
+      if (updates.required_ratio !== undefined) {
+        agenda.required_ratio = toRatioOrDefault(updates.required_ratio, agenda.required_ratio || 0.5);
+      }
+      if (updates.order_num !== undefined) {
+        agenda.order_num = toPositiveIntOrDefault(updates.order_num, agenda.order_num || 1);
+      }
+      if (updates.status !== undefined) {
+        agenda.status = String(updates.status);
+      }
       writeDb(db);
     }
     return agenda;
+  }
+
+  static reorderAgendas(orderedIds = [], sessionId = null) {
+    if (!Array.isArray(orderedIds) || orderedIds.length === 0) return [];
+    const db = readDb();
+    const sessionAgendas = db.agendas
+      .filter(a => !sessionId || !a.session_id || a.session_id === sessionId)
+      .sort((a, b) => (a.order_num || 0) - (b.order_num || 0));
+
+    const byId = new Map(sessionAgendas.map(a => [a.id, a]));
+    const seen = new Set();
+    let order = 1;
+
+    orderedIds.forEach(id => {
+      const ag = byId.get(id);
+      if (ag && !seen.has(id)) {
+        ag.order_num = order++;
+        seen.add(id);
+      }
+    });
+
+    sessionAgendas.forEach(ag => {
+      if (!seen.has(ag.id)) {
+        ag.order_num = order++;
+      }
+    });
+
+    writeDb(db);
+    return sessionAgendas.sort((a, b) => (a.order_num || 0) - (b.order_num || 0));
   }
 
   static deleteAgenda(id) {

@@ -351,8 +351,23 @@ app.post('/api/agendas', (req, res) => {
   res.json(agenda);
 });
 
+app.post('/api/agendas/reorder', (req, res) => {
+  const { orderedIds } = req.body || {};
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+    return res.status(400).json({ error: 'Danh sách thứ tự chỉ tiêu không hợp lệ' });
+  }
+  const session = Database.getActiveSession();
+  const reordered = Database.reorderAgendas(orderedIds, session ? session.id : null);
+  broadcastFullState();
+  res.json({ success: true, agendas: reordered });
+});
+
 app.put('/api/agendas/:id', (req, res) => {
-  const updated = Database.updateAgenda(req.params.id, req.body || {});
+  const payload = req.body || {};
+  if (payload.title !== undefined && !String(payload.title).trim()) {
+    return res.status(400).json({ error: 'Tên chỉ tiêu biểu quyết không được để trống' });
+  }
+  const updated = Database.updateAgenda(req.params.id, payload);
   if (!updated) return res.status(404).json({ error: 'Không tìm thấy chỉ tiêu' });
   broadcastFullState();
   res.json(updated);
@@ -866,6 +881,26 @@ io.on('connection', (socket) => {
       session_id: session ? session.id : null
     });
     console.log(`[Admin Socket] Đã thêm chỉ tiêu mới: ${agendaData.title}`);
+    broadcastFullState();
+  });
+
+  // 11b. Admin: Sửa chỉ tiêu qua Socket
+  socket.on('admin_update_agenda', ({ agendaId, updates } = {}) => {
+    if (!agendaId || !updates) return;
+    if (updates.title !== undefined && !String(updates.title).trim()) return;
+    const updated = Database.updateAgenda(agendaId, updates);
+    if (updated) {
+      console.log(`[Admin Socket] Đã cập nhật chỉ tiêu ${agendaId}`);
+      broadcastFullState();
+    }
+  });
+
+  // 11c. Admin: Sắp xếp thứ tự chỉ tiêu qua Socket
+  socket.on('admin_reorder_agendas', ({ orderedIds } = {}) => {
+    if (!Array.isArray(orderedIds) || orderedIds.length === 0) return;
+    const session = Database.getActiveSession();
+    Database.reorderAgendas(orderedIds, session ? session.id : null);
+    console.log(`[Admin Socket] Đã sắp xếp lại thứ tự ${orderedIds.length} chỉ tiêu`);
     broadcastFullState();
   });
 

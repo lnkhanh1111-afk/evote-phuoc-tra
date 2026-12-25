@@ -3,7 +3,7 @@ import { socket, API_URL } from '../socket';
 import {
   Play, Square, Plus, RotateCcw, Eye, Sparkles, Users, CheckCircle,
   XCircle, Clock, FileText, Check, Settings, Shield, PlusCircle, Trash2, Edit3, Printer, Tv, Tablet,
-  Download, Upload, Volume2, VolumeX, BellRing
+  Download, Upload, Volume2, VolumeX, BellRing, ArrowUp, ArrowDown, GripVertical
 } from 'lucide-react';
 import NationalEmblem from './NationalEmblem';
 import NationalFlag from './NationalFlag';
@@ -14,8 +14,11 @@ export default function AdminDashboard({ state, refreshState }) {
   const [durationInput, setDurationInput] = useState(30);
   const [isSimulating, setIsSimulating] = useState(false);
 
-  // Form thêm chỉ tiêu
+  // Form thêm / sửa chỉ tiêu & kéo thả sắp xếp
   const [showAddAgendaModal, setShowAddAgendaModal] = useState(false);
+  const [editingAgendaId, setEditingAgendaId] = useState(null);
+  const [draggedAgendaId, setDraggedAgendaId] = useState(null);
+  const [dragOverAgendaId, setDragOverAgendaId] = useState(null);
   const [newAgenda, setNewAgenda] = useState({
     title: '',
     code: '',
@@ -377,35 +380,152 @@ export default function AdminDashboard({ state, refreshState }) {
     }
   };
 
-  // Thêm chỉ tiêu mới (REST chính để tránh tạo trùng 2 bản ghi)
-  const handleCreateAgenda = async (e) => {
+  const resetAgendaForm = () => {
+    setNewAgenda({ title: '', code: '', description: '', default_duration: 30, required_ratio: 0.5 });
+    setEditingAgendaId(null);
+  };
+
+  const handleOpenAddAgenda = () => {
+    resetAgendaForm();
+    setShowAddAgendaModal(true);
+  };
+
+  const handleOpenEditAgenda = (ag) => {
+    setEditingAgendaId(ag.id);
+    setNewAgenda({
+      title: ag.title || '',
+      code: ag.code || '',
+      description: ag.description || '',
+      default_duration: ag.default_duration || 30,
+      required_ratio: (ag.required_ratio >= 0.66 && ag.required_ratio <= 0.67) ? 0.6667 : (parseFloat(ag.required_ratio) || 0.5)
+    });
+    setShowAddAgendaModal(true);
+  };
+
+  const handleCloseAgendaModal = () => {
+    setShowAddAgendaModal(false);
+    resetAgendaForm();
+  };
+
+  // Thêm hoặc cập nhật chỉ tiêu (REST chính để tránh tạo trùng, fallback Socket)
+  const handleSaveAgenda = async (e) => {
     e.preventDefault();
     const trimmedTitle = String(newAgenda.title || '').trim();
     if (!trimmedTitle) return alert('Vui lòng nhập tên chỉ tiêu');
     const payload = {
-      ...newAgenda,
       title: trimmedTitle,
       code: String(newAgenda.code || '').trim(),
       description: String(newAgenda.description || '').trim(),
-      default_duration: Math.max(5, parseInt(newAgenda.default_duration, 10) || 30)
+      default_duration: Math.max(5, parseInt(newAgenda.default_duration, 10) || 30),
+      required_ratio: parseFloat(newAgenda.required_ratio) || 0.5
     };
+
+    if (editingAgendaId) {
+      try {
+        const res = await fetch(`${API_URL}/api/agendas/${editingAgendaId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          alert(data.error || 'Không thể cập nhật chỉ tiêu');
+          return;
+        }
+      } catch (err) {
+        socket.emit('admin_update_agenda', { agendaId: editingAgendaId, updates: payload });
+      }
+      setSaveSuccessMsg('✓ Đã cập nhật chỉ tiêu biểu quyết thành công!');
+      setTimeout(() => setSaveSuccessMsg(''), 4000);
+    } else {
+      try {
+        const res = await fetch(`${API_URL}/api/agendas`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          alert(data.error || 'Không thể thêm chỉ tiêu');
+          return;
+        }
+      } catch (err) {
+        socket.emit('admin_create_agenda', payload);
+      }
+      setSaveSuccessMsg('✓ Đã thêm chỉ tiêu biểu quyết mới!');
+      setTimeout(() => setSaveSuccessMsg(''), 4000);
+    }
+
+    handleCloseAgendaModal();
+    if (refreshState) refreshState();
+  };
+
+  // Sắp xếp lại thứ tự các chỉ tiêu biểu quyết
+  const handleReorderAgendas = async (orderedIds) => {
+    if (!Array.isArray(orderedIds) || orderedIds.length === 0) return;
     try {
-      const res = await fetch(`${API_URL}/api/agendas`, {
+      const res = await fetch(`${API_URL}/api/agendas/reorder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ orderedIds })
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        alert(data.error || 'Không thể thêm chỉ tiêu');
+        alert(data.error || 'Không thể sắp xếp thứ tự chỉ tiêu');
         return;
       }
-    } catch (e) {
-      socket.emit('admin_create_agenda', payload);
+    } catch (err) {
+      socket.emit('admin_reorder_agendas', { orderedIds });
     }
-    setShowAddAgendaModal(false);
-    setNewAgenda({ title: '', code: '', description: '', default_duration: 30, required_ratio: 0.5 });
     if (refreshState) refreshState();
+  };
+
+  const handleMoveAgenda = (index, direction) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= agendas.length) return;
+    const ids = agendas.map(a => a.id);
+    const temp = ids[index];
+    ids[index] = ids[targetIndex];
+    ids[targetIndex] = temp;
+    handleReorderAgendas(ids);
+  };
+
+  const handleDragStartAgenda = (e, agendaId) => {
+    setDraggedAgendaId(agendaId);
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', agendaId); } catch (err) {}
+  };
+
+  const handleDragOverAgenda = (e, agendaId) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverAgendaId !== agendaId) {
+      setDragOverAgendaId(agendaId);
+    }
+  };
+
+  const handleDropAgenda = (e, targetAgendaId) => {
+    e.preventDefault();
+    const sourceId = draggedAgendaId || (() => {
+      try { return e.dataTransfer.getData('text/plain'); } catch (err) { return ''; }
+    })();
+    setDraggedAgendaId(null);
+    setDragOverAgendaId(null);
+    if (!sourceId || sourceId === targetAgendaId) return;
+
+    const ids = agendas.map(a => a.id);
+    const fromIdx = ids.indexOf(sourceId);
+    const toIdx = ids.indexOf(targetAgendaId);
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, sourceId);
+    handleReorderAgendas(ids);
+  };
+
+  const handleDragEndAgenda = () => {
+    setDraggedAgendaId(null);
+    setDragOverAgendaId(null);
   };
 
   // Xóa chỉ tiêu
@@ -912,7 +1032,7 @@ export default function AdminDashboard({ state, refreshState }) {
                     {agendas.length === 0 && (
                       <button
                         type="button"
-                        onClick={() => setShowAddAgendaModal(true)}
+                        onClick={handleOpenAddAgenda}
                         className="inline-flex items-center gap-1.5 bg-red-700 hover:bg-red-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow transition"
                       >
                         <PlusCircle className="w-4 h-4" />
@@ -1220,13 +1340,14 @@ export default function AdminDashboard({ state, refreshState }) {
         {/* TAB 3: QUẢN LÝ CHỈ TIÊU / NGHỊ QUYẾT */}
         {activeTab === 'agendas' && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+              <div className="flex items-center justify-between pb-4 border-b border-slate-200">
               <div>
                 <h2 className="text-lg font-bold text-slate-800">Danh Mục Các Chỉ Tiêu / Nghị Quyết Cần Biểu Quyết</h2>
-                <p className="text-xs text-slate-500">Thêm, chỉnh sửa hoặc sắp xếp thứ tự biểu quyết trong kỳ họp</p>
+                <p className="text-xs text-slate-500">Thêm, chỉnh sửa, kéo thả hoặc bấm mũi tên ↑ ↓ để sắp xếp thứ tự biểu quyết</p>
               </div>
               <button
-                onClick={() => setShowAddAgendaModal(true)}
+                type="button"
+                onClick={handleOpenAddAgenda}
                 className="flex items-center gap-1.5 bg-red-700 hover:bg-red-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition shadow"
               >
                 <PlusCircle className="w-4 h-4" />
@@ -1243,7 +1364,7 @@ export default function AdminDashboard({ state, refreshState }) {
                 </p>
                 <button
                   type="button"
-                  onClick={() => setShowAddAgendaModal(true)}
+                  onClick={handleOpenAddAgenda}
                   className="inline-flex items-center gap-1.5 bg-red-700 hover:bg-red-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition shadow"
                 >
                   <PlusCircle className="w-4 h-4" />
@@ -1251,48 +1372,109 @@ export default function AdminDashboard({ state, refreshState }) {
                 </button>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100">
-                {agendas.map((ag, index) => (
-                  <div key={ag.id} className="py-4 flex items-center justify-between gap-4">
-                    <div className="flex items-start gap-3">
-                      <span className="w-8 h-8 rounded-lg bg-red-100 text-red-700 font-black text-sm flex items-center justify-center shrink-0">
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-red-700 bg-red-50 px-2 py-0.5 rounded">
-                            {ag.code}
-                          </span>
-                          <span className="text-xs text-slate-400 font-medium">
-                            Thời gian: {ag.default_duration}s • Yêu cầu: {
-                              (ag.required_ratio >= 0.66 && ag.required_ratio <= 0.67)
-                                ? '≥ 2/3 (66.7%)'
-                                : `> ${Math.round((ag.required_ratio || 0.5) * 100)}%`
-                            }
-                          </span>
+              <div className="space-y-2">
+                {agendas.map((ag, index) => {
+                  const isDragging = draggedAgendaId === ag.id;
+                  const isDragOver = dragOverAgendaId === ag.id && draggedAgendaId !== ag.id;
+                  const isCurrent = currentAgenda && currentAgenda.id === ag.id;
+                  return (
+                    <div
+                      key={ag.id}
+                      draggable
+                      onDragStart={(e) => handleDragStartAgenda(e, ag.id)}
+                      onDragOver={(e) => handleDragOverAgenda(e, ag.id)}
+                      onDragLeave={() => setDragOverAgendaId(prev => prev === ag.id ? null : prev)}
+                      onDrop={(e) => handleDropAgenda(e, ag.id)}
+                      onDragEnd={handleDragEndAgenda}
+                      className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+                        isDragging
+                          ? 'opacity-50 bg-slate-100 border-slate-300 border-dashed'
+                          : isDragOver
+                          ? 'bg-red-50 border-red-400 ring-2 ring-red-200'
+                          : isCurrent
+                          ? 'bg-amber-50/60 border-amber-300'
+                          : 'bg-white border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className="text-slate-300 hover:text-slate-500 cursor-grab active:cursor-grabbing pt-1.5 hidden sm:block shrink-0"
+                          title="Kéo thả để sắp xếp thứ tự"
+                        >
+                          <GripVertical className="w-4 h-4" />
                         </div>
-                        <h4 className="font-bold text-slate-900 text-sm mt-1">{ag.title}</h4>
-                        {ag.description && <p className="text-xs text-slate-500 mt-0.5">{ag.description}</p>}
+                        <span className="w-8 h-8 rounded-lg bg-red-100 text-red-700 font-black text-sm flex items-center justify-center shrink-0">
+                          {String(index + 1).padStart(2, '0')}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-red-700 bg-red-50 px-2 py-0.5 rounded border border-red-100">
+                              {ag.code}
+                            </span>
+                            <span className="text-xs text-slate-400 font-medium">
+                              Thời gian: {ag.default_duration}s • Yêu cầu: {
+                                (ag.required_ratio >= 0.66 && ag.required_ratio <= 0.67)
+                                  ? '≥ 2/3 (66.7%)'
+                                  : `> ${Math.round((ag.required_ratio || 0.5) * 100)}%`
+                              }
+                            </span>
+                            {isCurrent && (
+                              <span className="text-[10px] font-black uppercase bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full">
+                                Đang chọn
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="font-bold text-slate-900 text-sm mt-1">{ag.title}</h4>
+                          {ag.description && <p className="text-xs text-slate-500 mt-0.5">{ag.description}</p>}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => handleMoveAgenda(index, -1)}
+                          disabled={index === 0}
+                          className="p-1.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700 rounded-lg transition"
+                          title="Chuyển lên trên"
+                        >
+                          <ArrowUp className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveAgenda(index, 1)}
+                          disabled={index === agendas.length - 1}
+                          className="p-1.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700 rounded-lg transition"
+                          title="Chuyển xuống dưới"
+                        >
+                          <ArrowDown className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectAgenda(ag.id)}
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition"
+                        >
+                          Chọn
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditAgenda(ag)}
+                          className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg transition"
+                          title="Chỉnh sửa chỉ tiêu"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAgenda(ag.id)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                          title="Xóa chỉ tiêu"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleSelectAgenda(ag.id)}
-                        className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition"
-                      >
-                        Chọn
-                      </button>
-                      <button
-                        onClick={() => handleDeleteAgenda(ag.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition"
-                        title="Xóa chỉ tiêu"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1576,14 +1758,23 @@ export default function AdminDashboard({ state, refreshState }) {
           </div>
         )}
 
-        {/* MODAL THÊM CHỈ TIÊU BIỂU QUYẾT (Đặt ngoài tab để mở được từ mọi tab kể cả Tab 1) */}
+        {/* MODAL THÊM / SỬA CHỈ TIÊU BIỂU QUYẾT (Đặt ngoài tab để mở được từ mọi tab kể cả Tab 1) */}
         {showAddAgendaModal && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl animate-in fade-in">
-              <h3 className="text-base font-bold text-slate-800 mb-4 pb-2 border-b">
-                Thêm Chỉ Tiêu Biểu Quyết Mới
-              </h3>
-              <form onSubmit={handleCreateAgenda} className="space-y-4">
+              <div className="flex items-center justify-between mb-4 pb-2 border-b">
+                <h3 className="text-base font-bold text-slate-800">
+                  {editingAgendaId ? 'Chỉnh Sửa Chỉ Tiêu Biểu Quyết' : 'Thêm Chỉ Tiêu Biểu Quyết Mới'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleCloseAgendaModal}
+                  className="text-slate-400 hover:text-slate-700 font-bold p-1"
+                >
+                  ✕
+                </button>
+              </div>
+              <form onSubmit={handleSaveAgenda} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Mã dự thảo / Nghị quyết:</label>
                   <input
@@ -1643,7 +1834,7 @@ export default function AdminDashboard({ state, refreshState }) {
                 <div className="flex justify-end gap-2 pt-4 border-t">
                   <button
                     type="button"
-                    onClick={() => setShowAddAgendaModal(false)}
+                    onClick={handleCloseAgendaModal}
                     className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
                   >
                     Hủy
@@ -1652,7 +1843,7 @@ export default function AdminDashboard({ state, refreshState }) {
                     type="submit"
                     className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white text-xs font-bold rounded-xl transition"
                   >
-                    Lưu chỉ tiêu
+                    {editingAgendaId ? 'Lưu thay đổi' : 'Lưu chỉ tiêu'}
                   </button>
                 </div>
               </form>
