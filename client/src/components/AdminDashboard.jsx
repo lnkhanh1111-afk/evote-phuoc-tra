@@ -192,6 +192,14 @@ export default function AdminDashboard({ state, refreshState }) {
   const votingStatus = state.voting_status; // 'idle' | 'voting' | 'locked' | 'published'
   const timeRemaining = state.time_remaining;
 
+  // Tự động đồng bộ thời lượng biểu quyết với chỉ tiêu đang chọn (khi chưa mở biểu quyết)
+  useEffect(() => {
+    if (currentAgenda?.default_duration && votingStatus !== 'voting') {
+      const defDur = Math.min(600, Math.max(5, parseInt(currentAgenda.default_duration, 10) || 30));
+      setDurationInput(defDur);
+    }
+  }, [currentAgenda?.id, currentAgenda?.default_duration, votingStatus]);
+
   // 1. Actions điều khiển (REST chính để tránh tạo trùng / cộng đôi +15s, tự động fallback Socket khi mất kết nối HTTP)
   const handleSelectAgenda = async (agendaId) => {
     try {
@@ -209,11 +217,16 @@ export default function AdminDashboard({ state, refreshState }) {
 
   const handleStartVoting = async () => {
     if (!currentAgenda) return alert('Vui lòng chọn chỉ tiêu biểu quyết trước');
+    const safeDuration = Math.min(
+      600,
+      Math.max(5, parseInt(durationInput, 10) || parseInt(currentAgenda.default_duration, 10) || 30)
+    );
+    setDurationInput(safeDuration);
     try {
       const res = await fetch(`${API_URL}/api/voting/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agendaId: currentAgenda.id, duration: durationInput })
+        body: JSON.stringify({ agendaId: currentAgenda.id, duration: safeDuration })
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -223,7 +236,7 @@ export default function AdminDashboard({ state, refreshState }) {
     } catch (e) {
       socket.emit('admin_start_voting', {
         agendaId: currentAgenda.id,
-        duration: durationInput
+        duration: safeDuration
       });
     }
     if (refreshState) refreshState();
@@ -990,25 +1003,36 @@ export default function AdminDashboard({ state, refreshState }) {
                       </div>
 
                       {/* Tùy chỉnh đếm ngược & Reset */}
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                        <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                        <div className="flex flex-wrap items-center gap-2">
                           <label className="text-xs font-bold text-slate-600">Thời gian (giây):</label>
-                          <div className="flex gap-1.5">
-                            {[15, 30, 45, 60].map((sec) => (
+                          <div className="flex flex-wrap gap-1.5">
+                            {[15, 30, 45, 60, 90].map((sec) => (
                               <button
                                 key={sec}
+                                type="button"
                                 onClick={() => setDurationInput(sec)}
-                                className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                                  durationInput === sec ? 'bg-red-700 text-white' : 'bg-slate-100 text-slate-700'
+                                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                                  parseInt(durationInput, 10) === sec ? 'bg-red-700 text-white shadow-sm' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                                 }`}
                               >
                                 {sec}s
                               </button>
                             ))}
                           </div>
+                          <input
+                            type="number"
+                            min={5}
+                            max={600}
+                            value={durationInput}
+                            onChange={(e) => setDurationInput(e.target.value)}
+                            title="Nhập số giây tùy chỉnh (5 - 600 giây)"
+                            className="w-16 text-center text-xs font-mono font-bold py-1 px-2 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-red-600"
+                          />
                         </div>
 
                         <button
+                          type="button"
                           onClick={handleResetAgenda}
                           className="text-xs font-bold text-rose-700 hover:text-rose-900 flex items-center gap-1"
                         >

@@ -33,6 +33,7 @@ export default function App() {
     agendas: [],
     delegates: [],
     voting_status: 'idle',
+    voting_duration: 30,
     time_remaining: 30
   });
 

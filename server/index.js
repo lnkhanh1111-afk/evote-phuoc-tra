@@ -37,23 +37,40 @@ if (fs.existsSync(distPath)) {
 
 const PORT = process.env.PORT || 5000;
 
-// Bộ đếm thời gian biểu quyết máy chủ
+// Bộ đếm thời gian biểu quyết máy chủ (dựa theo mốc thời gian thực để chống trôi giây)
 let votingTimerInterval = null;
+let votingEndsAtMs = null;
+let lastEmittedSecond = null;
 
-function startVotingTimer(sessionId, agendaId) {
-  if (votingTimerInterval) clearInterval(votingTimerInterval);
+function stopVotingTimer() {
+  if (votingTimerInterval) {
+    clearInterval(votingTimerInterval);
+    votingTimerInterval = null;
+  }
+  votingEndsAtMs = null;
+  lastEmittedSecond = null;
+}
+
+function startVotingTimer(sessionId, agendaId, durationSeconds = null) {
+  stopVotingTimer();
+  const initialSession = Database.getActiveSession();
+  const startSec = durationSeconds !== null
+    ? Math.max(1, parseInt(durationSeconds, 10) || 30)
+    : Math.max(1, parseInt(initialSession?.voting_time_remaining, 10) || 30);
+
+  votingEndsAtMs = Date.now() + startSec * 1000;
+  lastEmittedSecond = startSec;
+
   votingTimerInterval = setInterval(() => {
     const currentSession = Database.getActiveSession();
-    if (!currentSession || currentSession.voting_status !== 'voting') {
-      clearInterval(votingTimerInterval);
-      votingTimerInterval = null;
+    if (!currentSession || currentSession.voting_status !== 'voting' || !votingEndsAtMs) {
+      stopVotingTimer();
       return;
     }
 
-    const remaining = (parseInt(currentSession.voting_time_remaining, 10) || 0) - 1;
+    const remaining = Math.max(0, Math.ceil((votingEndsAtMs - Date.now()) / 1000));
     if (remaining <= 0) {
-      clearInterval(votingTimerInterval);
-      votingTimerInterval = null;
+      stopVotingTimer();
       Database.updateSessionState(currentSession.id, {
         voting_status: 'locked',
         voting_time_remaining: 0
@@ -64,14 +81,15 @@ function startVotingTimer(sessionId, agendaId) {
       }
       console.log(`[Voting Timer] Hết thời gian biểu quyết! Tự động khóa.`);
       broadcastFullState();
-    } else {
+    } else if (remaining !== lastEmittedSecond) {
+      lastEmittedSecond = remaining;
       // Không đồng bộ full cloud DB mỗi giây khi chỉ đếm ngược để tránh quá tải TiDB/Mongo/PG
       Database.updateSessionState(currentSession.id, {
         voting_time_remaining: remaining
       }, { skipCloudSync: true });
       io.emit('timer_tick', { remaining });
     }
-  }, 1000);
+  }, 250);
 }
 
 function resumeOrRecoverVotingTimer() {
@@ -81,7 +99,7 @@ function resumeOrRecoverVotingTimer() {
   const remaining = parseInt(activeSession.voting_time_remaining, 10);
   if (Number.isFinite(remaining) && remaining > 0) {
     console.log(`[Voting Timer] Khôi phục bộ đếm ngược đang chạy: ${remaining}s`);
-    startVotingTimer(activeSession.id, activeSession.active_agenda_id);
+    startVotingTimer(activeSession.id, activeSession.active_agenda_id, remaining);
   } else {
     Database.updateSessionState(activeSession.id, {
       voting_status: 'locked',
@@ -134,6 +152,7 @@ function getFullState() {
     agendas: agendas,
     delegates: delegates,
     voting_status: activeSession.voting_status,
+    voting_duration: activeSession.voting_duration || (currentAgenda?.default_duration || 30),
     time_remaining: activeSession.voting_time_remaining,
     configs: Database.getAllConfigs()
   };
@@ -369,15 +388,21 @@ app.put('/api/agendas/:id', (req, res) => {
   }
   const updated = Database.updateAgenda(req.params.id, payload);
   if (!updated) return res.status(404).json({ error: 'Không tìm thấy chỉ tiêu' });
+  const session = Database.getActiveSession();
+  if (session && session.active_agenda_id === updated.id && session.voting_status === 'idle' && payload.default_duration !== undefined) {
+    Database.updateSessionState(session.id, {
+      voting_duration: updated.default_duration,
+      voting_time_remaining: updated.default_duration
+    });
+  }
   broadcastFullState();
   res.json(updated);
 });
 
 app.delete('/api/agendas/:id', (req, res) => {
   const session = Database.getActiveSession();
-  if (session && session.active_agenda_id === req.params.id && votingTimerInterval) {
-    clearInterval(votingTimerInterval);
-    votingTimerInterval = null;
+  if (session && session.active_agenda_id === req.params.id) {
+    stopVotingTimer();
   }
   Database.deleteAgenda(req.params.id);
   broadcastFullState();
@@ -428,10 +453,12 @@ app.post('/api/voting/start', (req, res) => {
   if (!session) return res.status(400).json({ error: 'Không tìm thấy phiên họp' });
 
   const targetAgendaId = agendaId || session.active_agenda_id;
-  if (!targetAgendaId || !Database.getAgendaById(targetAgendaId)) {
+  const targetAgenda = targetAgendaId ? Database.getAgendaById(targetAgendaId) : null;
+  if (!targetAgenda) {
     return res.status(400).json({ error: 'Không tìm thấy chỉ tiêu biểu quyết hợp lệ' });
   }
-  const votingDuration = parsePositiveInt(duration, 30, 5);
+  const defaultDur = parsePositiveInt(targetAgenda.default_duration, 30, 5);
+  const votingDuration = Math.min(600, parsePositiveInt(duration, defaultDur, 5));
 
   Database.updateAgenda(targetAgendaId, { status: 'voting' });
 
@@ -443,16 +470,13 @@ app.post('/api/voting/start', (req, res) => {
     voting_started_at: new Date().toISOString()
   });
 
-  startVotingTimer(session.id, targetAgendaId);
+  startVotingTimer(session.id, targetAgendaId, votingDuration);
   broadcastFullState();
-  res.json({ success: true, voting_status: 'voting' });
+  res.json({ success: true, voting_status: 'voting', duration: votingDuration });
 });
 
 app.post('/api/voting/lock', (req, res) => {
-  if (votingTimerInterval) {
-    clearInterval(votingTimerInterval);
-    votingTimerInterval = null;
-  }
+  stopVotingTimer();
   const session = Database.getActiveSession();
   if (session) {
     Database.updateSessionState(session.id, {
@@ -473,21 +497,28 @@ app.post('/api/voting/extend', (req, res) => {
   if (!session || session.voting_status !== 'voting') {
     return res.status(400).json({ error: 'Biểu quyết chưa mở' });
   }
-  const extraSeconds = parsePositiveInt(seconds, 15, 1);
-  const newTime = (parseInt(session.voting_time_remaining, 10) || 0) + extraSeconds;
-  Database.updateSessionState(session.id, { voting_time_remaining: newTime });
+  const extraSeconds = Math.min(300, parsePositiveInt(seconds, 15, 1));
+  if (votingEndsAtMs) {
+    votingEndsAtMs += extraSeconds * 1000;
+  } else {
+    votingEndsAtMs = Date.now() + ((parseInt(session.voting_time_remaining, 10) || 0) + extraSeconds) * 1000;
+  }
+  const newTime = Math.max(1, Math.ceil((votingEndsAtMs - Date.now()) / 1000));
+  const newDuration = Math.max(parseInt(session.voting_duration, 10) || newTime, newTime);
+  lastEmittedSecond = newTime;
+  Database.updateSessionState(session.id, {
+    voting_time_remaining: newTime,
+    voting_duration: newDuration
+  });
   io.emit('timer_tick', { remaining: newTime });
   broadcastFullState();
-  res.json({ success: true, remaining: newTime });
+  res.json({ success: true, remaining: newTime, duration: newDuration });
 });
 
 app.post('/api/voting/publish', (req, res) => {
   const session = Database.getActiveSession();
   if (session) {
-    if (votingTimerInterval) {
-      clearInterval(votingTimerInterval);
-      votingTimerInterval = null;
-    }
+    stopVotingTimer();
     Database.updateSessionState(session.id, { voting_status: 'published', voting_time_remaining: 0 });
     if (session.active_agenda_id && Database.getAgendaById(session.active_agenda_id)) {
       Database.updateAgenda(session.active_agenda_id, { status: 'published' });
@@ -502,17 +533,17 @@ app.post('/api/voting/reset', (req, res) => {
   const session = Database.getActiveSession();
   if (session) {
     const targetAgendaId = agendaId || session.active_agenda_id;
+    const targetAgenda = targetAgendaId ? Database.getAgendaById(targetAgendaId) : null;
     if (targetAgendaId) {
       Database.resetVotesForAgenda(targetAgendaId);
     }
     if (!targetAgendaId || targetAgendaId === session.active_agenda_id) {
-      if (votingTimerInterval) {
-        clearInterval(votingTimerInterval);
-        votingTimerInterval = null;
-      }
+      stopVotingTimer();
+      const resetDur = parsePositiveInt(targetAgenda?.default_duration, 30, 5);
       Database.updateSessionState(session.id, {
         voting_status: 'idle',
-        voting_time_remaining: 30
+        voting_duration: resetDur,
+        voting_time_remaining: resetDur
       });
     }
     broadcastFullState();
@@ -523,19 +554,20 @@ app.post('/api/voting/reset', (req, res) => {
 app.post('/api/voting/select-agenda', (req, res) => {
   const { agendaId } = req.body || {};
   const session = Database.getActiveSession();
-  if (!session || !agendaId || !Database.getAgendaById(agendaId)) {
+  const targetAgenda = agendaId ? Database.getAgendaById(agendaId) : null;
+  if (!session || !targetAgenda) {
     return res.status(400).json({ error: 'Không tìm thấy chỉ tiêu biểu quyết hợp lệ' });
   }
-  if (votingTimerInterval) {
-    clearInterval(votingTimerInterval);
-    votingTimerInterval = null;
-  }
+  stopVotingTimer();
+  const agendaDur = parsePositiveInt(targetAgenda.default_duration, 30, 5);
   Database.updateSessionState(session.id, {
     active_agenda_id: agendaId,
-    voting_status: 'idle'
+    voting_status: 'idle',
+    voting_duration: agendaDur,
+    voting_time_remaining: agendaDur
   });
   broadcastFullState();
-  res.json({ success: true, active_agenda_id: agendaId });
+  res.json({ success: true, active_agenda_id: agendaId, duration: agendaDur });
 });
 
 // Đại biểu bỏ phiếu qua REST API (dự phòng song song với Socket)
@@ -572,10 +604,7 @@ app.post('/api/vote', (req, res) => {
 
 // Reset toàn bộ dữ liệu mẫu (cho việc demo / test)
 app.post('/api/reset-all', (req, res) => {
-  if (votingTimerInterval) {
-    clearInterval(votingTimerInterval);
-    votingTimerInterval = null;
-  }
+  stopVotingTimer();
   Database.resetToDefault();
   broadcastFullState();
   res.json({ success: true, message: 'Đã khôi phục dữ liệu ban đầu!' });
@@ -593,10 +622,7 @@ app.get('/api/backup', (req, res) => {
 // Phục hồi dữ liệu từ file sao lưu (Restore JSON)
 app.post('/api/restore', (req, res) => {
   try {
-    if (votingTimerInterval) {
-      clearInterval(votingTimerInterval);
-      votingTimerInterval = null;
-    }
+    stopVotingTimer();
     const backupData = req.body;
     Database.restoreFullData(backupData);
     resumeOrRecoverVotingTimer();
@@ -728,8 +754,10 @@ io.on('connection', (socket) => {
     if (!session) return;
 
     const targetAgendaId = agendaId || session.active_agenda_id;
-    if (!targetAgendaId || !Database.getAgendaById(targetAgendaId)) return;
-    const votingDuration = parsePositiveInt(duration, 30, 5);
+    const targetAgenda = targetAgendaId ? Database.getAgendaById(targetAgendaId) : null;
+    if (!targetAgenda) return;
+    const defaultDur = parsePositiveInt(targetAgenda.default_duration, 30, 5);
+    const votingDuration = Math.min(600, parsePositiveInt(duration, defaultDur, 5));
     Database.updateAgenda(targetAgendaId, { status: 'voting' });
     Database.updateSessionState(session.id, {
       active_agenda_id: targetAgendaId,
@@ -740,16 +768,13 @@ io.on('connection', (socket) => {
     });
 
     console.log(`[Admin] Bắt đầu biểu quyết chỉ tiêu ${targetAgendaId} trong ${votingDuration}s`);
-    startVotingTimer(session.id, targetAgendaId);
+    startVotingTimer(session.id, targetAgendaId, votingDuration);
     broadcastFullState();
   });
 
   // 4. Admin: Khóa / Dừng biểu quyết thủ công
   socket.on('admin_lock_voting', () => {
-    if (votingTimerInterval) {
-      clearInterval(votingTimerInterval);
-      votingTimerInterval = null;
-    }
+    stopVotingTimer();
     const session = Database.getActiveSession();
     if (!session) return;
 
@@ -769,9 +794,19 @@ io.on('connection', (socket) => {
     const session = Database.getActiveSession();
     if (!session || session.voting_status !== 'voting') return;
 
-    const extraSeconds = parsePositiveInt(seconds, 15, 1);
-    const newTime = (parseInt(session.voting_time_remaining, 10) || 0) + extraSeconds;
-    Database.updateSessionState(session.id, { voting_time_remaining: newTime });
+    const extraSeconds = Math.min(300, parsePositiveInt(seconds, 15, 1));
+    if (votingEndsAtMs) {
+      votingEndsAtMs += extraSeconds * 1000;
+    } else {
+      votingEndsAtMs = Date.now() + ((parseInt(session.voting_time_remaining, 10) || 0) + extraSeconds) * 1000;
+    }
+    const newTime = Math.max(1, Math.ceil((votingEndsAtMs - Date.now()) / 1000));
+    const newDuration = Math.max(parseInt(session.voting_duration, 10) || newTime, newTime);
+    lastEmittedSecond = newTime;
+    Database.updateSessionState(session.id, {
+      voting_time_remaining: newTime,
+      voting_duration: newDuration
+    });
     io.emit('timer_tick', { remaining: newTime });
     broadcastFullState();
   });
@@ -781,10 +816,7 @@ io.on('connection', (socket) => {
     const session = Database.getActiveSession();
     if (!session) return;
 
-    if (votingTimerInterval) {
-      clearInterval(votingTimerInterval);
-      votingTimerInterval = null;
-    }
+    stopVotingTimer();
     Database.updateSessionState(session.id, {
       voting_status: 'published',
       voting_time_remaining: 0
@@ -802,17 +834,17 @@ io.on('connection', (socket) => {
     if (!session) return;
 
     const targetAgendaId = agendaId || session.active_agenda_id;
+    const targetAgenda = targetAgendaId ? Database.getAgendaById(targetAgendaId) : null;
     if (targetAgendaId) {
       Database.resetVotesForAgenda(targetAgendaId);
     }
     if (!targetAgendaId || targetAgendaId === session.active_agenda_id) {
-      if (votingTimerInterval) {
-        clearInterval(votingTimerInterval);
-        votingTimerInterval = null;
-      }
+      stopVotingTimer();
+      const resetDur = parsePositiveInt(targetAgenda?.default_duration, 30, 5);
       Database.updateSessionState(session.id, {
         voting_status: 'idle',
-        voting_time_remaining: 30
+        voting_duration: resetDur,
+        voting_time_remaining: resetDur
       });
     }
     console.log(`[Admin] Đã reset phiếu biểu quyết chỉ tiêu ${targetAgendaId}`);
@@ -822,15 +854,16 @@ io.on('connection', (socket) => {
   // 8. Admin: Chuyển chỉ tiêu đang chọn
   socket.on('admin_select_agenda', ({ agendaId } = {}) => {
     const session = Database.getActiveSession();
-    if (!session || !agendaId || !Database.getAgendaById(agendaId)) return;
+    const targetAgenda = agendaId ? Database.getAgendaById(agendaId) : null;
+    if (!session || !targetAgenda) return;
 
-    if (votingTimerInterval) {
-      clearInterval(votingTimerInterval);
-      votingTimerInterval = null;
-    }
+    stopVotingTimer();
+    const agendaDur = parsePositiveInt(targetAgenda.default_duration, 30, 5);
     Database.updateSessionState(session.id, {
       active_agenda_id: agendaId,
-      voting_status: 'idle'
+      voting_status: 'idle',
+      voting_duration: agendaDur,
+      voting_time_remaining: agendaDur
     });
     broadcastFullState();
   });
@@ -863,9 +896,8 @@ io.on('connection', (socket) => {
   socket.on('admin_delete_agenda', ({ agendaId } = {}) => {
     if (!agendaId) return;
     const session = Database.getActiveSession();
-    if (session && session.active_agenda_id === agendaId && votingTimerInterval) {
-      clearInterval(votingTimerInterval);
-      votingTimerInterval = null;
+    if (session && session.active_agenda_id === agendaId) {
+      stopVotingTimer();
     }
     Database.deleteAgenda(agendaId);
     console.log(`[Admin Socket] Đã xóa chỉ tiêu ${agendaId}`);
@@ -890,6 +922,13 @@ io.on('connection', (socket) => {
     if (updates.title !== undefined && !String(updates.title).trim()) return;
     const updated = Database.updateAgenda(agendaId, updates);
     if (updated) {
+      const session = Database.getActiveSession();
+      if (session && session.active_agenda_id === updated.id && session.voting_status === 'idle' && updates.default_duration !== undefined) {
+        Database.updateSessionState(session.id, {
+          voting_duration: updated.default_duration,
+          voting_time_remaining: updated.default_duration
+        });
+      }
       console.log(`[Admin Socket] Đã cập nhật chỉ tiêu ${agendaId}`);
       broadcastFullState();
     }

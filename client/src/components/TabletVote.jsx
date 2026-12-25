@@ -324,89 +324,113 @@ export default function TabletVote({ state, refreshState }) {
     }, {});
 
     return (
-      <div className="max-w-4xl mx-auto px-4 py-6 md:py-10">
-        <div className="bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-200">
-          {/* Header Quốc huy & Tên HĐND */}
-          <div className="bg-gradient-to-r from-red-800 via-red-700 to-red-800 text-white p-6 md:p-8 text-center shadow-lg relative">
-            <div className="flex flex-col items-center justify-center">
-              <NationalEmblem size={84} className="mb-3 hover:scale-105 transition-transform" />
-              <div className="flex items-center gap-2 mb-1">
-                <NationalFlag className="w-5 h-3.5 shadow" />
-                <p className="text-xs uppercase tracking-widest text-yellow-300 font-extrabold">
-                  CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
-                </p>
-              </div>
-              <h1 className="text-xl md:text-3xl font-black uppercase tracking-wide">
-                HỘI ĐỒNG NHÂN DÂN XÃ PHƯỚC TRÀ
-              </h1>
-              <p className="text-yellow-200 text-xs md:text-sm mt-1 font-semibold">
-                Kỳ họp HĐND Khóa XII • Hệ thống Biểu quyết Điện tử Đại biểu
-              </p>
-            </div>
-          </div>
-
-          <div className="p-6 md:p-8">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-200">
-              <div>
-                <h2 className="text-lg md:text-xl font-bold text-slate-900">
-                  Chọn Đại biểu sử dụng thiết bị này:
-                </h2>
-                <p className="text-xs md:text-sm text-slate-500">
-                  Chạm vào họ và tên của Quý đại biểu để vào phiên biểu quyết
-                </p>
-              </div>
-              <div className="flex items-center gap-2 text-xs bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-full border border-emerald-200 w-fit">
-                <Wifi className="w-4 h-4 text-emerald-600 animate-pulse" />
-                <span className="font-semibold">Hệ thống mạng sẵn sàng</span>
-              </div>
-            </div>
-
-            <div className="space-y-6">
-              {Object.entries(groupedDelegates).map(([groupName, groupDels]) => (
-                <div key={groupName} className="space-y-3">
-                  <h3 className="text-xs md:text-sm font-bold uppercase text-red-800 tracking-wider bg-red-50 px-3 py-2 rounded-xl border-l-4 border-red-700">
-                    {groupName} ({groupDels.length} đại biểu)
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                    {groupDels.map((del) => (
-                      <button
-                        key={del.id}
-                        type="button"
-                        onClick={() => handleSelectDelegate(del)}
-                        className="flex items-center p-3.5 bg-slate-50 hover:bg-red-50/80 rounded-2xl border border-slate-200 hover:border-red-400 transition-all text-left shadow-sm active:scale-95"
-                      >
-                        <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-red-600 to-red-700 text-white font-extrabold flex items-center justify-center shrink-0 mr-3 shadow-sm text-sm">
-                          {del.seat_number}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-bold text-slate-900 text-sm truncate">{del.name}</p>
-                          <p className="text-xs text-slate-500 truncate font-medium">{del.title}</p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+      <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#f8f1e7_0%,_#eef1f5_55%,_#e5e9f0_100%)] px-4 py-6 md:py-10">
+        <div className="max-w-4xl mx-auto">
+          <div className="bg-white rounded-3xl shadow-2xl overflow-hidden border border-amber-200/80">
+            {/* Header Quốc huy & Tên HĐND chuẩn trang trọng */}
+            <div className="bg-gradient-to-b from-[#7f1019] via-[#9b1622] to-[#740c14] text-white p-6 md:p-9 text-center shadow-lg relative border-b-4 border-amber-400">
+              <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-500"></div>
+              <div className="flex flex-col items-center justify-center">
+                <div className="p-2 rounded-full bg-amber-300/15 ring-2 ring-amber-300/40 mb-3 shadow-lg">
+                  <NationalEmblem size={82} />
                 </div>
-              ))}
+                <div className="flex items-center gap-2 mb-1">
+                  <NationalFlag className="w-5 h-3.5 shadow-md ring-1 ring-white/30" />
+                  <p className="text-[11px] md:text-xs uppercase tracking-[0.18em] text-yellow-300 font-extrabold">
+                    CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
+                  </p>
+                </div>
+                <p className="text-[11px] text-amber-100/90 font-semibold tracking-wider border-b border-amber-300/40 pb-1 mb-2">
+                  Độc lập - Tự do - Hạnh phúc
+                </p>
+                <h1 className="text-xl md:text-3xl font-black uppercase tracking-wide drop-shadow">
+                  HỘI ĐỒNG NHÂN DÂN XÃ PHƯỚC TRÀ
+                </h1>
+                <p className="text-amber-200 text-xs md:text-sm mt-1.5 font-medium max-w-2xl">
+                  {state.session?.name || 'Kỳ họp HĐND Khóa XII • Hệ thống Biểu quyết Điện tử Đại biểu'}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-5 md:p-8">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-200">
+                <div>
+                  <h2 className="text-lg md:text-xl font-extrabold text-slate-900">
+                    Chọn Đại biểu sử dụng thiết bị này
+                  </h2>
+                  <p className="text-xs md:text-sm text-slate-500 mt-0.5">
+                    Chạm vào họ và tên của Quý đại biểu để vào phiên biểu quyết
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 text-xs bg-emerald-50 text-emerald-800 px-3.5 py-1.5 rounded-full border border-emerald-200 w-fit shadow-sm">
+                  <Wifi className="w-4 h-4 text-emerald-600 animate-pulse" />
+                  <span className="font-bold">Hệ thống sẵn sàng</span>
+                </div>
+              </div>
+
+              <div className="space-y-6">
+                {Object.entries(groupedDelegates).map(([groupName, groupDels]) => (
+                  <div key={groupName} className="space-y-3">
+                    <div className="flex items-center justify-between bg-gradient-to-r from-[#fef6f6] to-transparent px-3.5 py-2 rounded-xl border-l-4 border-[#9b1622]">
+                      <h3 className="text-xs md:text-sm font-extrabold uppercase text-[#8a121c] tracking-wider">
+                        {groupName}
+                      </h3>
+                      <span className="text-[11px] font-bold text-[#8a121c]/80 bg-red-100/70 px-2.5 py-0.5 rounded-full">
+                        {groupDels.length} ĐB
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                      {groupDels.map((del) => (
+                        <button
+                          key={del.id}
+                          type="button"
+                          onClick={() => handleSelectDelegate(del)}
+                          className="group flex items-center p-3.5 bg-white hover:bg-[#fef8f6] rounded-2xl border border-slate-200 hover:border-[#b91c1c]/60 transition-colors text-left shadow-sm hover:shadow-md"
+                        >
+                          <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#9b1622] to-[#740c14] text-amber-200 font-black flex items-center justify-center shrink-0 mr-3 shadow-sm text-xs border border-amber-400/40">
+                            {del.seat_number}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="font-extrabold text-slate-900 text-sm truncate group-hover:text-[#8a121c] transition-colors">
+                              {del.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate font-medium mt-0.5">
+                              {del.title}
+                            </p>
+                          </div>
+                          {del.is_online && (
+                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-200 shrink-0 ml-2" title="Đang kết nối"></span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
+
+          <p className="text-center text-[11px] text-slate-500 mt-4 font-medium">
+            Hội đồng nhân dân xã Phước Trà • Hệ thống biểu quyết điện tử chính thức
+          </p>
         </div>
 
         {/* Modal Nhập PIN */}
         {showPinModal && candidateDelegate && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
-            <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95">
-              <div className="text-center mb-4">
-                <div className="w-14 h-14 bg-red-100 text-red-700 rounded-2xl flex items-center justify-center mx-auto mb-2 shadow-inner">
-                  <ShieldCheck className="w-8 h-8" />
+          <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-3xl max-w-sm w-full overflow-hidden shadow-2xl border border-amber-200/80">
+              <div className="bg-gradient-to-r from-[#7f1019] to-[#9b1622] text-white px-6 py-5 text-center border-b-2 border-amber-400">
+                <div className="w-12 h-12 bg-amber-300/20 text-amber-200 rounded-2xl flex items-center justify-center mx-auto mb-2 ring-1 ring-amber-300/40">
+                  <ShieldCheck className="w-7 h-7" />
                 </div>
-                <h3 className="text-lg font-bold text-slate-900">Xác thực Đại biểu</h3>
-                <p className="text-base text-red-700 font-extrabold mt-1">{candidateDelegate.name}</p>
-                <p className="text-xs text-slate-500">{candidateDelegate.seat_number} • {candidateDelegate.title}</p>
+                <h3 className="text-base font-extrabold uppercase tracking-wide">Xác thực Đại biểu</h3>
+                <p className="text-lg text-yellow-300 font-black mt-1">{candidateDelegate.name}</p>
+                <p className="text-xs text-amber-100/90 mt-0.5">{candidateDelegate.seat_number} • {candidateDelegate.title}</p>
               </div>
 
-              <form onSubmit={handleVerifyPin} className="space-y-4">
+              <form onSubmit={handleVerifyPin} className="p-6 space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 text-center">
+                  <label className="block text-xs font-semibold text-slate-600 mb-2 text-center">
                     Nhập mã PIN cá nhân (Mặc định: {candidateDelegate.pin}):
                   </label>
                   <input
@@ -416,12 +440,12 @@ export default function TabletVote({ state, refreshState }) {
                     onChange={(e) => setPinInput(e.target.value)}
                     placeholder="••••"
                     autoFocus
-                    className="w-full text-center text-3xl tracking-widest font-mono py-2.5 px-4 border-2 border-slate-300 rounded-2xl focus:ring-4 focus:ring-red-100 focus:border-red-600 outline-none transition"
+                    className="w-full text-center text-3xl tracking-[0.3em] font-mono py-3 px-4 border-2 border-slate-300 rounded-2xl focus:ring-4 focus:ring-red-100 focus:border-[#9b1622] outline-none transition"
                   />
-                  {pinError && <p className="text-xs text-rose-600 mt-2 text-center font-medium">{pinError}</p>}
+                  {pinError && <p className="text-xs text-rose-600 mt-2 text-center font-semibold">{pinError}</p>}
                 </div>
 
-                <div className="flex gap-2 pt-2">
+                <div className="flex gap-2.5 pt-1">
                   <button
                     type="button"
                     onClick={() => setShowPinModal(false)}
@@ -431,7 +455,7 @@ export default function TabletVote({ state, refreshState }) {
                   </button>
                   <button
                     type="submit"
-                    className="flex-1 py-3 px-4 bg-red-700 hover:bg-red-800 text-white font-bold rounded-xl text-sm transition shadow-md active:scale-95"
+                    className="flex-1 py-3 px-4 bg-gradient-to-r from-[#8a121c] to-[#b91c1c] hover:from-[#740c14] hover:to-[#9b1622] text-white font-bold rounded-xl text-sm transition shadow-md"
                   >
                     Xác nhận
                   </button>
@@ -444,43 +468,58 @@ export default function TabletVote({ state, refreshState }) {
     );
   }
 
-  // MÀN HÌNH 2: ĐÃ ĐĂNG NHẬP TRÊN TABLET (CHỈ DÀNH CHO BIỂU QUYẾT)
+  // MÀN HÌNH 2: ĐÃ ĐĂNG NHẬP TRÊN TABLET (TRANG TRỌNG, CHUẨN CƠ QUAN NHÀ NƯỚC)
+  const totalVoteDuration = Math.max(
+    1,
+    parseInt(state.voting_duration || currentAgenda?.default_duration, 10) || 30
+  );
+  const safeRemaining = Math.max(0, parseInt(timeRemaining, 10) || 0);
+  const isUrgentTime = votingStatus === 'voting' && safeRemaining <= 10;
+  const isCriticalTime = votingStatus === 'voting' && safeRemaining <= 5;
+  const countdownPercent = votingStatus === 'voting'
+    ? Math.min(100, Math.max(0, (safeRemaining / totalVoteDuration) * 100))
+    : 0;
+
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col justify-between pb-6">
-      {/* Thanh Header Thông Tin Đại Biểu */}
-      <header className="bg-white border-b border-slate-200 shadow-sm sticky top-0 z-30">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <NationalEmblem size={42} className="shrink-0" />
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-slate-900 text-base md:text-lg">{currentDelegate.name}</span>
-                <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-lg">
+    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#f6f0e6_0%,_#eef1f5_55%,_#e4e8ef_100%)] flex flex-col justify-between pb-6">
+      {/* Thanh Header Trang Trọng Đồng Bộ Màn Hình LED */}
+      <header className="bg-gradient-to-r from-[#740c14] via-[#92141e] to-[#740c14] text-white border-b-2 border-amber-400 shadow-lg sticky top-0 z-30">
+        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-1 rounded-full bg-amber-300/15 ring-1 ring-amber-300/40 shrink-0">
+              <NationalEmblem size={40} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-black text-white text-base md:text-lg truncate tracking-wide">
+                  {currentDelegate.name}
+                </span>
+                <span className="text-[11px] font-black text-amber-200 bg-black/25 border border-amber-300/40 px-2 py-0.5 rounded-md font-mono shrink-0">
                   {currentDelegate.seat_number}
                 </span>
-                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
                   currentDelegate.is_present
-                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                    : 'bg-rose-100 text-rose-800 border-rose-300'
+                    ? 'bg-emerald-500/20 text-emerald-200 border-emerald-300/50'
+                    : 'bg-rose-500/30 text-rose-100 border-rose-300/60'
                 }`}>
                   {currentDelegate.is_present ? '✓ Có mặt' : '✗ Vắng mặt'}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 font-medium">
+              <p className="text-[11px] text-amber-100/85 font-medium truncate mt-0.5">
                 {currentDelegate.title} • {currentDelegate.group_name}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleToggleSound}
               title={effectiveSoundEnabled ? 'Âm báo đang bật (nhấn để tắt)' : (globalAudioEnabled ? 'Âm báo đang tắt (nhấn để bật & thử chuông)' : 'Thư ký đã tắt âm báo toàn hội trường')}
-              className={`flex items-center gap-1.5 text-xs px-3 py-2 rounded-xl transition border font-medium ${
+              className={`flex items-center gap-1.5 text-xs px-3 py-2 rounded-xl transition border font-bold ${
                 effectiveSoundEnabled
-                  ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
-                  : 'text-slate-500 bg-slate-100 hover:bg-slate-200 border-slate-200'
+                  ? 'text-amber-100 bg-emerald-600/40 hover:bg-emerald-600/60 border-emerald-300/50'
+                  : 'text-amber-100/70 bg-black/25 hover:bg-black/40 border-white/20'
               }`}
             >
               {effectiveSoundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
@@ -490,7 +529,7 @@ export default function TabletVote({ state, refreshState }) {
             <button
               onClick={handleLogout}
               title="Đổi đại biểu sử dụng máy này"
-              className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-red-700 bg-slate-100 hover:bg-red-50 px-3 py-2 rounded-xl transition border border-slate-200 font-medium"
+              className="flex items-center gap-1.5 text-xs text-amber-100 hover:text-white bg-black/25 hover:bg-black/40 px-3 py-2 rounded-xl transition border border-white/20 font-semibold"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Đổi ĐB</span>
@@ -503,22 +542,38 @@ export default function TabletVote({ state, refreshState }) {
       <main className="max-w-3xl mx-auto px-4 py-6 w-full flex-1 flex flex-col justify-center">
         {/* NỘI DUNG CHỈ TIÊU BIỂU QUYẾT */}
         {currentAgenda ? (
-          <div className="bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden mb-6 transition-all">
-            <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white px-5 py-3.5 flex items-center justify-between">
-              <span className="font-bold text-xs uppercase tracking-wider text-yellow-400 bg-slate-950/60 px-3 py-1 rounded-full border border-yellow-400/30">
+          <div className="bg-white rounded-3xl shadow-xl border border-amber-200/80 overflow-hidden mb-6">
+            <div className="bg-gradient-to-r from-[#0f172a] via-[#17223b] to-[#0f172a] text-white px-5 py-3.5 flex items-center justify-between border-b-2 border-amber-400">
+              <span className="font-black text-xs uppercase tracking-wider text-slate-950 bg-gradient-to-r from-amber-300 to-yellow-400 px-3.5 py-1 rounded-full shadow-sm">
                 Chỉ tiêu số {String(currentAgenda.order_num || 1).padStart(2, '0')}
               </span>
-              <span className="font-semibold text-xs text-slate-300">
+              <span className="font-bold text-xs text-amber-200 tracking-wide font-mono">
                 {currentAgenda.code}
               </span>
             </div>
 
+            {/* Thanh đếm ngược mảnh chạy ngang ngay dưới header thẻ */}
+            <div className="w-full h-1.5 bg-slate-100 overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  votingStatus !== 'voting'
+                    ? 'bg-transparent'
+                    : isCriticalTime
+                    ? 'bg-red-600'
+                    : isUrgentTime
+                    ? 'bg-amber-500'
+                    : 'bg-gradient-to-r from-emerald-500 to-amber-400'
+                }`}
+                style={{ width: `${countdownPercent}%` }}
+              ></div>
+            </div>
+
             <div className="p-5 md:p-7">
-              <h2 className="text-lg md:text-xl font-bold text-slate-900 leading-snug mb-2.5">
+              <h2 className="text-lg md:text-2xl font-black text-slate-900 leading-snug mb-3">
                 {currentAgenda.title}
               </h2>
               {currentAgenda.description && (
-                <p className="text-sm text-slate-600 bg-slate-50 p-3.5 rounded-2xl border border-slate-100 leading-relaxed">
+                <p className="text-sm text-slate-600 bg-slate-50/90 p-3.5 rounded-2xl border border-slate-200/80 leading-relaxed">
                   {currentAgenda.description}
                 </p>
               )}
@@ -526,35 +581,42 @@ export default function TabletVote({ state, refreshState }) {
               {/* KHỐI TRẠNG THÁI BIỂU QUYẾT */}
               <div className="mt-5 pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
                 {votingStatus === 'voting' && (
-                  <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-1.5 bg-red-100 text-red-700 px-3 py-1.5 rounded-xl font-bold text-sm border border-red-200">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex items-center gap-2 bg-red-50 text-[#8a121c] px-3.5 py-1.5 rounded-xl font-black text-xs md:text-sm border border-red-200">
                       <span className="w-2.5 h-2.5 bg-red-600 rounded-full animate-ping"></span>
-                      <span>ĐANG MỞ BIỂU QUYẾT</span>
+                      <span className="uppercase tracking-wide">Đang mở biểu quyết</span>
                     </div>
-                    <div className="flex items-center gap-1.5 text-slate-700 bg-slate-100 px-3 py-1.5 rounded-xl font-mono font-bold text-base border border-slate-200">
-                      <Clock className="w-4 h-4 text-red-600" />
-                      <span>{timeRemaining} giây</span>
+                    <div className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-mono font-black text-base tabular-nums border ${
+                      isCriticalTime
+                        ? 'bg-red-600 text-white border-red-700 animate-pulse'
+                        : isUrgentTime
+                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                        : 'bg-slate-900 text-amber-300 border-slate-800'
+                    }`}>
+                      <Clock className="w-4 h-4 shrink-0" />
+                      <span>{safeRemaining}s</span>
+                      <span className="text-[11px] font-sans font-medium opacity-75">/ {totalVoteDuration}s</span>
                     </div>
                   </div>
                 )}
 
                 {votingStatus === 'idle' && (
-                  <div className="flex items-center gap-2 text-slate-500 bg-slate-100 px-3 py-1.5 rounded-xl text-xs font-medium">
-                    <Clock className="w-4 h-4" />
-                    <span>Chờ Chủ tọa phát lệnh biểu quyết...</span>
+                  <div className="flex items-center gap-2 text-slate-600 bg-slate-100 px-3.5 py-1.5 rounded-xl text-xs font-bold border border-slate-200">
+                    <Clock className="w-4 h-4 text-[#9b1622]" />
+                    <span>Chờ Chủ tọa phát lệnh biểu quyết • Thời lượng: {currentAgenda.default_duration || 30}s</span>
                   </div>
                 )}
 
                 {votingStatus === 'locked' && (
-                  <div className="flex items-center gap-2 text-amber-700 bg-amber-50 px-3.5 py-1.5 rounded-xl text-xs font-bold border border-amber-200">
-                    <AlertCircle className="w-4 h-4" />
+                  <div className="flex items-center gap-2 text-amber-800 bg-amber-50 px-3.5 py-1.5 rounded-xl text-xs font-bold border border-amber-300">
+                    <AlertCircle className="w-4 h-4 text-amber-600" />
                     <span>ĐÃ KHÓA BIỂU QUYẾT (Đang tổng hợp kết quả)</span>
                   </div>
                 )}
 
                 {votingStatus === 'published' && (
-                  <div className="flex items-center gap-2 text-emerald-700 bg-emerald-50 px-3.5 py-1.5 rounded-xl text-xs font-bold border border-emerald-200">
-                    <CheckCircle2 className="w-4 h-4" />
+                  <div className="flex items-center gap-2 text-emerald-800 bg-emerald-50 px-3.5 py-1.5 rounded-xl text-xs font-bold border border-emerald-300">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                     <span>KẾT QUẢ ĐÃ ĐƯỢC CÔNG BỐ TRÊN MÀN HÌNH</span>
                   </div>
                 )}
@@ -563,9 +625,9 @@ export default function TabletVote({ state, refreshState }) {
                 <div className={`text-xs font-bold text-slate-600 min-h-[20px] transition-opacity duration-200 ${myVote ? 'opacity-100' : 'opacity-0 select-none pointer-events-none'}`}>
                   Phiếu của bạn:{' '}
                   <span className={
-                    myVote === 'agree' ? 'text-emerald-600 font-black uppercase' :
-                    myVote === 'disagree' ? 'text-rose-600 font-black uppercase' :
-                    'text-amber-600 font-black uppercase'
+                    myVote === 'agree' ? 'text-emerald-700 font-black uppercase' :
+                    myVote === 'disagree' ? 'text-rose-700 font-black uppercase' :
+                    'text-amber-700 font-black uppercase'
                   }>
                     {myVote === 'agree' ? 'Tán thành' : myVote === 'disagree' ? 'Không tán thành' : myVote === 'neutral' ? 'Không có ý kiến' : '—'}
                   </span>
@@ -574,14 +636,14 @@ export default function TabletVote({ state, refreshState }) {
             </div>
           </div>
         ) : (
-          <div className="bg-white rounded-3xl p-8 text-center shadow-md border border-slate-200 mb-6">
-            <NationalEmblem size={64} className="mx-auto mb-3" />
-            <h3 className="text-lg font-bold text-slate-800">
+          <div className="bg-white rounded-3xl p-8 text-center shadow-lg border border-amber-200/80 mb-6">
+            <NationalEmblem size={72} className="mx-auto mb-3" />
+            <h3 className="text-lg font-extrabold text-slate-800 uppercase">
               {(!state.agendas || state.agendas.length === 0)
                 ? "Chưa có chỉ tiêu biểu quyết nào"
                 : "Chờ phiên biểu quyết tiếp theo"}
             </h3>
-            <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
+            <p className="text-sm text-slate-500 mt-1.5 max-w-md mx-auto">
               {(!state.agendas || state.agendas.length === 0)
                 ? "Kỳ họp hiện chưa có danh mục biểu quyết. Quý đại biểu vui lòng chờ Thư ký cập nhật nội dung."
                 : "Chủ tọa chưa mở biểu quyết. Khi có hiệu lệnh, các nút bấm sẽ tự động xuất hiện trên màn hình."}
@@ -589,133 +651,141 @@ export default function TabletVote({ state, refreshState }) {
           </div>
         )}
 
-        {/* 3 NÚT BIỂU QUYẾT KHỔNG LỒ DÀNH RIÊNG CHO MÁY TÍNH BẢNG */}
+        {/* 3 NÚT BIỂU QUYẾT KHỔNG LỒ — TRANG TRỌNG, CỐ ĐỊNH KÍCH THƯỚC, KHÔNG NHẢY UI */}
         {votingStatus === 'voting' ? (
           !currentDelegate.is_present ? (
-            <div className="bg-rose-50 border-2 border-rose-300 rounded-3xl p-8 text-center shadow-sm space-y-3">
-              <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mx-auto">
+            <div className="bg-rose-50 border-2 border-rose-300 rounded-3xl p-8 text-center shadow-md space-y-3">
+              <div className="w-16 h-16 bg-rose-100 text-rose-700 rounded-2xl flex items-center justify-center mx-auto ring-4 ring-rose-100">
                 <AlertCircle className="w-9 h-9" />
               </div>
-              <h3 className="text-lg font-black text-rose-800 uppercase">
+              <h3 className="text-lg font-black text-rose-900 uppercase tracking-wide">
                 Đại biểu đang được đánh dấu Vắng mặt
               </h3>
-              <p className="text-sm text-rose-700 max-w-md mx-auto leading-relaxed">
+              <p className="text-sm text-rose-800 max-w-md mx-auto leading-relaxed">
                 Hệ thống tạm khóa quyền biểu quyết khi Quý đại biểu ở trạng thái <b>Vắng mặt</b>. Vui lòng liên hệ Thư ký kỳ họp để điểm danh <b>Có mặt</b> lại trước khi tham gia biểu quyết.
               </p>
             </div>
           ) : (
-          <div className="space-y-4">
-            <p className="text-center text-xs font-bold uppercase tracking-wider text-slate-500">
-              Chạm vào 1 trong 3 phương án dưới đây để biểu quyết:
-            </p>
+            <div className="space-y-4">
+              <p className="text-center text-xs font-extrabold uppercase tracking-[0.14em] text-slate-600">
+                Chạm vào 1 trong 3 phương án dưới đây để biểu quyết
+              </p>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
-              {/* Nút TÁN THÀNH */}
-              <button
-                type="button"
-                onClick={() => handleVote('agree')}
-                className={`flex flex-col items-center justify-center p-5 rounded-3xl transition-colors duration-150 shadow-lg border-4 h-[210px] w-full ${
-                  myVote === 'agree'
-                    ? 'bg-emerald-600 text-white border-emerald-300 ring-4 ring-emerald-300/80 shadow-emerald-200'
-                    : 'bg-emerald-500 hover:bg-emerald-600 text-white border-transparent'
-                }`}
-              >
-                <CheckCircle2 className="w-12 h-12 mb-2 stroke-[2.5] shrink-0" />
-                <span className="text-xl md:text-2xl font-black uppercase tracking-wide leading-tight">
-                  TÁN THÀNH
-                </span>
-                <span className="text-xs text-emerald-100 font-medium mt-1">
-                  (Đồng ý thông qua)
-                </span>
-                <span className={`mt-3 h-7 inline-flex items-center text-xs bg-white text-emerald-800 font-bold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
-                  myVote === 'agree' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+                {/* Nút TÁN THÀNH */}
+                <button
+                  type="button"
+                  onClick={() => handleVote('agree')}
+                  className={`flex flex-col items-center justify-center p-5 rounded-3xl transition-colors duration-150 shadow-lg border-4 h-[212px] w-full ${
+                    myVote === 'agree'
+                      ? 'bg-gradient-to-b from-emerald-600 to-emerald-800 text-white border-amber-300 ring-4 ring-emerald-300/70'
+                      : 'bg-gradient-to-b from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white border-white/20'
+                  }`}
+                >
+                  <CheckCircle2 className="w-12 h-12 mb-2.5 stroke-[2.2] shrink-0" />
+                  <span className="text-xl md:text-2xl font-black uppercase tracking-wide leading-tight">
+                    TÁN THÀNH
+                  </span>
+                  <span className="text-xs text-emerald-100 font-medium mt-1">
+                    (Đồng ý thông qua)
+                  </span>
+                  <span className={`mt-3 h-7 inline-flex items-center text-xs bg-white text-emerald-800 font-extrabold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
+                    myVote === 'agree' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}>
+                    ✓ Đã chọn phương án này
+                  </span>
+                </button>
+
+                {/* Nút KHÔNG TÁN THÀNH */}
+                <button
+                  type="button"
+                  onClick={() => handleVote('disagree')}
+                  className={`flex flex-col items-center justify-center p-5 rounded-3xl transition-colors duration-150 shadow-lg border-4 h-[212px] w-full ${
+                    myVote === 'disagree'
+                      ? 'bg-gradient-to-b from-rose-600 to-rose-800 text-white border-amber-300 ring-4 ring-rose-300/70'
+                      : 'bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-600 hover:to-rose-700 text-white border-white/20'
+                  }`}
+                >
+                  <XCircle className="w-12 h-12 mb-2.5 stroke-[2.2] shrink-0" />
+                  <span className="text-xl md:text-2xl font-black uppercase tracking-wide leading-tight">
+                    KHÔNG TÁN THÀNH
+                  </span>
+                  <span className="text-xs text-rose-100 font-medium mt-1">
+                    (Không đồng ý)
+                  </span>
+                  <span className={`mt-3 h-7 inline-flex items-center text-xs bg-white text-rose-800 font-extrabold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
+                    myVote === 'disagree' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}>
+                    ✓ Đã chọn phương án này
+                  </span>
+                </button>
+
+                {/* Nút KHÔNG CÓ Ý KIẾN */}
+                <button
+                  type="button"
+                  onClick={() => handleVote('neutral')}
+                  className={`flex flex-col items-center justify-center p-5 rounded-3xl transition-colors duration-150 shadow-lg border-4 h-[212px] w-full ${
+                    myVote === 'neutral'
+                      ? 'bg-gradient-to-b from-amber-500 to-amber-600 text-white border-yellow-200 ring-4 ring-amber-300/80'
+                      : 'bg-gradient-to-b from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-slate-900 border-white/30'
+                  }`}
+                >
+                  <HelpCircle className="w-12 h-12 mb-2.5 stroke-[2.2] shrink-0" />
+                  <span className="text-xl md:text-2xl font-black uppercase tracking-wide leading-tight">
+                    KHÔNG Ý KIẾN
+                  </span>
+                  <span className="text-xs font-medium mt-1">
+                    (Chưa có ý kiến)
+                  </span>
+                  <span className={`mt-3 h-7 inline-flex items-center text-xs bg-slate-900 text-amber-200 font-extrabold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
+                    myVote === 'neutral' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}>
+                    ✓ Đã chọn phương án này
+                  </span>
+                </button>
+              </div>
+
+              {/* Giữ cố định khung thông báo xác nhận để click không làm nhảy 3 nút lên/xuống */}
+              <div className="min-h-[56px] flex items-center justify-center">
+                <div className={`w-full bg-emerald-50 border border-emerald-300 rounded-2xl p-3 text-center text-xs text-emerald-900 font-semibold shadow-sm transition-opacity duration-200 ${
+                  myVote ? 'opacity-100' : 'opacity-0 pointer-events-none select-none'
                 }`}>
-                  ✓ Đã chọn phương án này
-                </span>
-              </button>
-
-              {/* Nút KHÔNG TÁN THÀNH */}
-              <button
-                type="button"
-                onClick={() => handleVote('disagree')}
-                className={`flex flex-col items-center justify-center p-5 rounded-3xl transition-colors duration-150 shadow-lg border-4 h-[210px] w-full ${
-                  myVote === 'disagree'
-                    ? 'bg-rose-600 text-white border-rose-300 ring-4 ring-rose-300/80 shadow-rose-200'
-                    : 'bg-rose-500 hover:bg-rose-600 text-white border-transparent'
-                }`}
-              >
-                <XCircle className="w-12 h-12 mb-2 stroke-[2.5] shrink-0" />
-                <span className="text-xl md:text-2xl font-black uppercase tracking-wide leading-tight">
-                  KHÔNG TÁN THÀNH
-                </span>
-                <span className="text-xs text-rose-100 font-medium mt-1">
-                  (Không đồng ý)
-                </span>
-                <span className={`mt-3 h-7 inline-flex items-center text-xs bg-white text-rose-800 font-bold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
-                  myVote === 'disagree' ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                }`}>
-                  ✓ Đã chọn phương án này
-                </span>
-              </button>
-
-              {/* Nút KHÔNG CÓ Ý KIẾN */}
-              <button
-                type="button"
-                onClick={() => handleVote('neutral')}
-                className={`flex flex-col items-center justify-center p-5 rounded-3xl transition-colors duration-150 shadow-lg border-4 h-[210px] w-full ${
-                  myVote === 'neutral'
-                    ? 'bg-amber-500 text-white border-amber-200 ring-4 ring-amber-200/90 shadow-amber-200'
-                    : 'bg-amber-400 hover:bg-amber-500 text-slate-900 border-transparent'
-                }`}
-              >
-                <HelpCircle className="w-12 h-12 mb-2 stroke-[2.5] shrink-0" />
-                <span className="text-xl md:text-2xl font-black uppercase tracking-wide leading-tight">
-                  KHÔNG Ý KIẾN
-                </span>
-                <span className="text-xs font-medium mt-1">
-                  (Chưa có ý kiến)
-                </span>
-                <span className={`mt-3 h-7 inline-flex items-center text-xs bg-slate-900 text-white font-bold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
-                  myVote === 'neutral' ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                }`}>
-                  ✓ Đã chọn phương án này
-                </span>
-              </button>
-            </div>
-
-            {/* Giữ cố định khung thông báo xác nhận để click không làm nhảy 3 nút lên/xuống */}
-            <div className="min-h-[56px] flex items-center justify-center">
-              <div className={`w-full bg-emerald-50 border border-emerald-300 rounded-2xl p-3 text-center text-xs text-emerald-800 font-semibold transition-opacity duration-200 ${
-                myVote ? 'opacity-100' : 'opacity-0 pointer-events-none select-none'
-              }`}>
-                Đã ghi nhận phiếu biểu quyết thành công! Quý đại biểu có thể bấm chọn phương án khác trước khi hết thời gian đếm ngược.
+                  ✓ Đã ghi nhận phiếu biểu quyết thành công! Quý đại biểu có thể thay đổi lựa chọn trước khi hết thời gian đếm ngược.
+                </div>
               </div>
             </div>
-          </div>
           )
         ) : (
-          <div className="bg-white rounded-3xl p-6 border border-slate-200 text-center shadow-sm">
+          <div className="bg-white rounded-3xl p-6 md:p-8 border border-amber-200/80 text-center shadow-lg">
             {votingStatus === 'idle' && (
-              <div className="py-4">
-                <Clock className="w-10 h-10 text-amber-500 mx-auto mb-2" />
-                <h4 className="font-bold text-slate-800 text-base">Hệ thống đang sẵn sàng</h4>
-                <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                  Khi Chủ tọa mở biểu quyết, các nút chọn sẽ tự động xuất hiện trên màn hình máy tính bảng của Quý đại biểu.
+              <div className="py-4 space-y-2">
+                <div className="w-14 h-14 bg-amber-50 text-amber-600 border border-amber-200 rounded-2xl flex items-center justify-center mx-auto">
+                  <Clock className="w-8 h-8" />
+                </div>
+                <h4 className="font-extrabold text-slate-900 text-base uppercase tracking-wide">Hệ thống đang sẵn sàng</h4>
+                <p className="text-xs md:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+                  Khi Chủ tọa phát lệnh mở biểu quyết, 3 nút chọn sẽ tự động xuất hiện cùng nhạc chuông báo trên màn hình máy tính bảng.
                 </p>
               </div>
             )}
 
             {votingStatus === 'locked' && (
-              <div className="py-4">
-                <ShieldCheck className="w-10 h-10 text-emerald-600 mx-auto mb-2" />
-                <h4 className="font-bold text-slate-800 text-base">Thời gian biểu quyết đã kết thúc</h4>
-                <p className="text-xs text-slate-500 mt-1">
-                  Hệ thống đã khóa tiếp nhận phiếu và đang tổng hợp kết quả để công bố.
+              <div className="py-4 space-y-2">
+                <div className="w-14 h-14 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-2xl flex items-center justify-center mx-auto">
+                  <ShieldCheck className="w-8 h-8" />
+                </div>
+                <h4 className="font-extrabold text-slate-900 text-base uppercase tracking-wide">Thời gian biểu quyết đã kết thúc</h4>
+                <p className="text-xs md:text-sm text-slate-500">
+                  Hệ thống đã khóa tiếp nhận phiếu và đang tổng hợp kết quả để công bố trên màn hình hội trường.
                 </p>
                 {myVote && (
-                  <p className="mt-3 text-sm font-bold text-slate-700 bg-slate-50 inline-block px-4 py-2 rounded-xl border border-slate-200">
-                    Phiếu biểu quyết của bạn:{' '}
-                    <span className="text-red-700 uppercase">
+                  <p className="mt-3 text-sm font-bold text-slate-700 bg-slate-50 inline-block px-5 py-2.5 rounded-xl border border-slate-200">
+                    Phiếu biểu quyết của Quý đại biểu:{' '}
+                    <span className={
+                      myVote === 'agree' ? 'text-emerald-700 font-black uppercase' :
+                      myVote === 'disagree' ? 'text-rose-700 font-black uppercase' :
+                      'text-amber-700 font-black uppercase'
+                    }>
                       {myVote === 'agree' ? 'Tán thành' : myVote === 'disagree' ? 'Không tán thành' : 'Không có ý kiến'}
                     </span>
                   </p>
@@ -724,32 +794,41 @@ export default function TabletVote({ state, refreshState }) {
             )}
 
             {votingStatus === 'published' && state.results && (
-              <div className="py-4">
-                <h4 className="font-bold text-slate-800 text-base mb-1">Kết quả biểu quyết vừa qua:</h4>
-                <p className="text-[11px] text-slate-500 mb-2">(Phần trăm tính trên số ĐB có mặt • Kết luận theo tổng số ĐB triệu tập)</p>
-                <div className="grid grid-cols-3 gap-2 max-w-sm mx-auto text-center my-3">
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
-                    <p className="text-xs font-bold text-emerald-800">Tán thành</p>
-                    <p className="text-lg font-black text-emerald-700">{state.results.agree_count}</p>
-                    <p className="text-[11px] text-emerald-600">({state.results.agree_percent_present}%)</p>
+              <div className="py-2 space-y-4">
+                <div>
+                  <h4 className="font-black text-slate-900 text-base md:text-lg uppercase tracking-wide">
+                    Kết quả biểu quyết
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    % tính trên số ĐB có mặt • Kết luận thông qua căn cứ tổng số ĐB triệu tập
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 max-w-md mx-auto text-center">
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3">
+                    <p className="text-[11px] font-extrabold text-emerald-800 uppercase">Tán thành</p>
+                    <p className="text-2xl font-black text-emerald-700 font-mono tabular-nums my-0.5">{state.results.agree_count}</p>
+                    <p className="text-[11px] font-semibold text-emerald-700">{state.results.agree_percent_present}%</p>
                   </div>
-                  <div className="bg-rose-50 border border-rose-200 rounded-xl p-2.5">
-                    <p className="text-xs font-bold text-rose-800">K.Tán thành</p>
-                    <p className="text-lg font-black text-rose-700">{state.results.disagree_count}</p>
-                    <p className="text-[11px] text-rose-600">({state.results.disagree_percent_present}%)</p>
+                  <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3">
+                    <p className="text-[11px] font-extrabold text-rose-800 uppercase">K. Tán thành</p>
+                    <p className="text-2xl font-black text-rose-700 font-mono tabular-nums my-0.5">{state.results.disagree_count}</p>
+                    <p className="text-[11px] font-semibold text-rose-700">{state.results.disagree_percent_present}%</p>
                   </div>
-                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5">
-                    <p className="text-xs font-bold text-amber-800">Không ý kiến</p>
-                    <p className="text-lg font-black text-amber-700">{state.results.neutral_count}</p>
-                    <p className="text-[11px] text-amber-600">({state.results.neutral_percent_present}%)</p>
+                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3">
+                    <p className="text-[11px] font-extrabold text-amber-800 uppercase">K. Ý kiến</p>
+                    <p className="text-2xl font-black text-amber-700 font-mono tabular-nums my-0.5">{state.results.neutral_count}</p>
+                    <p className="text-[11px] font-semibold text-amber-700">{state.results.neutral_percent_present}%</p>
                   </div>
                 </div>
 
-                <div className="mt-2">
-                  <span className={`inline-block px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider ${
-                    state.results.is_passed ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-rose-100 text-rose-800 border border-rose-300'
+                <div>
+                  <span className={`inline-block px-5 py-2 rounded-full text-xs md:text-sm font-black uppercase tracking-wider shadow-sm border-2 ${
+                    state.results.is_passed
+                      ? 'bg-gradient-to-r from-emerald-600 to-green-700 text-white border-amber-300'
+                      : 'bg-gradient-to-r from-rose-700 to-red-800 text-white border-rose-300'
                   }`}>
-                    {state.results.is_passed ? '★ NGHỊ QUYẾT ĐÃ ĐƯỢC THÔNG QUA ★' : 'CHƯA ĐỦ TỶ LỆ THÔNG QUA'}
+                    {state.results.is_passed ? '★ NGHỊ QUYẾT ĐÃ ĐƯỢC THÔNG QUA ★' : 'CHƯA ĐỦ ĐIỀU KIỆN THÔNG QUA'}
                   </span>
                 </div>
               </div>
@@ -758,9 +837,9 @@ export default function TabletVote({ state, refreshState }) {
         )}
       </main>
 
-      {/* Footer nhỏ gọn */}
-      <footer className="text-center text-xs text-slate-400">
-        HĐND Xã Phước Trà • Thiết bị biểu quyết điện tử đại biểu
+      {/* Footer trang nhã */}
+      <footer className="text-center text-xs text-slate-500 font-medium px-4">
+        Hội đồng nhân dân xã Phước Trà • Thiết bị biểu quyết điện tử đại biểu
       </footer>
     </div>
   );
