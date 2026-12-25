@@ -171,15 +171,20 @@ export default function TabletVote({ state, refreshState }) {
     prevVotingStatusRef.current = votingStatus;
   }, [votingStatus, currentAgenda?.id, currentDelegate?.is_present]);
 
-  // Nhạc nhắc định kỳ mỗi 10 giây khi đang biểu quyết mà đại biểu có mặt chưa bấm chọn
+  // Nhạc nền nhẹ nhàng trong suốt thời gian mở biểu quyết (tự tắt khi đại biểu đã bỏ phiếu, bị đánh dấu vắng, tắt tiếng hoặc hết giờ)
   useEffect(() => {
     if (votingStatus !== 'voting' || !currentDelegate?.is_present || myVote || !effectiveSoundEnabled) {
+      sounds.stopVotingMusic();
       return;
     }
-    const reminderInterval = setInterval(() => {
-      sounds.playVotingReminder();
-    }, 10000);
-    return () => clearInterval(reminderInterval);
+    // Trì hoãn nhẹ 1.2s để không đè lên chuông mở đầu
+    const startDelay = setTimeout(() => {
+      sounds.startVotingMusic(0.75);
+    }, 1200);
+    return () => {
+      clearTimeout(startDelay);
+      sounds.stopVotingMusic();
+    };
   }, [votingStatus, currentDelegate?.is_present, myVote, effectiveSoundEnabled]);
 
   // Tiếng tíc nhắc 5 giây cuối khi đại biểu có mặt chưa bấm biểu quyết
@@ -554,19 +559,17 @@ export default function TabletVote({ state, refreshState }) {
                   </div>
                 )}
 
-                {/* Hiển thị phiếu đã chọn hiện tại */}
-                {myVote && (
-                  <div className="text-xs font-bold text-slate-600">
-                    Phiếu của bạn: {' '}
-                    <span className={
-                      myVote === 'agree' ? 'text-emerald-600 font-black uppercase' :
-                      myVote === 'disagree' ? 'text-rose-600 font-black uppercase' :
-                      'text-amber-600 font-black uppercase'
-                    }>
-                      {myVote === 'agree' ? 'Tán thành' : myVote === 'disagree' ? 'Không tán thành' : 'Không có ý kiến'}
-                    </span>
-                  </div>
-                )}
+                {/* Hiển thị phiếu đã chọn hiện tại (giữ cố định chiều cao để không nhảy giao diện) */}
+                <div className={`text-xs font-bold text-slate-600 min-h-[20px] transition-opacity duration-200 ${myVote ? 'opacity-100' : 'opacity-0 select-none pointer-events-none'}`}>
+                  Phiếu của bạn:{' '}
+                  <span className={
+                    myVote === 'agree' ? 'text-emerald-600 font-black uppercase' :
+                    myVote === 'disagree' ? 'text-rose-600 font-black uppercase' :
+                    'text-amber-600 font-black uppercase'
+                  }>
+                    {myVote === 'agree' ? 'Tán thành' : myVote === 'disagree' ? 'Không tán thành' : myVote === 'neutral' ? 'Không có ý kiến' : '—'}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -606,85 +609,88 @@ export default function TabletVote({ state, refreshState }) {
               Chạm vào 1 trong 3 phương án dưới đây để biểu quyết:
             </p>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
               {/* Nút TÁN THÀNH */}
               <button
                 type="button"
                 onClick={() => handleVote('agree')}
-                className={`flex flex-col items-center justify-center p-6 rounded-3xl transition-all shadow-lg active:scale-95 border-4 min-h-[140px] ${
+                className={`flex flex-col items-center justify-center p-5 rounded-3xl transition-colors duration-150 shadow-lg border-4 h-[210px] w-full ${
                   myVote === 'agree'
-                    ? 'bg-emerald-600 text-white border-emerald-400 ring-4 ring-emerald-300 shadow-emerald-200 scale-[1.02]'
+                    ? 'bg-emerald-600 text-white border-emerald-300 ring-4 ring-emerald-300/80 shadow-emerald-200'
                     : 'bg-emerald-500 hover:bg-emerald-600 text-white border-transparent'
                 }`}
               >
-                <CheckCircle2 className="w-12 h-12 mb-2 stroke-[2.5]" />
-                <span className="text-xl md:text-2xl font-black uppercase tracking-wide">
+                <CheckCircle2 className="w-12 h-12 mb-2 stroke-[2.5] shrink-0" />
+                <span className="text-xl md:text-2xl font-black uppercase tracking-wide leading-tight">
                   TÁN THÀNH
                 </span>
                 <span className="text-xs text-emerald-100 font-medium mt-1">
                   (Đồng ý thông qua)
                 </span>
-                {myVote === 'agree' && (
-                  <span className="mt-2 text-xs bg-white text-emerald-800 font-bold px-3 py-1 rounded-full shadow">
-                    ✓ Đã chọn phương án này
-                  </span>
-                )}
+                <span className={`mt-3 h-7 inline-flex items-center text-xs bg-white text-emerald-800 font-bold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
+                  myVote === 'agree' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}>
+                  ✓ Đã chọn phương án này
+                </span>
               </button>
 
               {/* Nút KHÔNG TÁN THÀNH */}
               <button
                 type="button"
                 onClick={() => handleVote('disagree')}
-                className={`flex flex-col items-center justify-center p-6 rounded-3xl transition-all shadow-lg active:scale-95 border-4 min-h-[140px] ${
+                className={`flex flex-col items-center justify-center p-5 rounded-3xl transition-colors duration-150 shadow-lg border-4 h-[210px] w-full ${
                   myVote === 'disagree'
-                    ? 'bg-rose-600 text-white border-rose-400 ring-4 ring-rose-300 shadow-rose-200 scale-[1.02]'
+                    ? 'bg-rose-600 text-white border-rose-300 ring-4 ring-rose-300/80 shadow-rose-200'
                     : 'bg-rose-500 hover:bg-rose-600 text-white border-transparent'
                 }`}
               >
-                <XCircle className="w-12 h-12 mb-2 stroke-[2.5]" />
-                <span className="text-xl md:text-2xl font-black uppercase tracking-wide">
+                <XCircle className="w-12 h-12 mb-2 stroke-[2.5] shrink-0" />
+                <span className="text-xl md:text-2xl font-black uppercase tracking-wide leading-tight">
                   KHÔNG TÁN THÀNH
                 </span>
                 <span className="text-xs text-rose-100 font-medium mt-1">
                   (Không đồng ý)
                 </span>
-                {myVote === 'disagree' && (
-                  <span className="mt-2 text-xs bg-white text-rose-800 font-bold px-3 py-1 rounded-full shadow">
-                    ✓ Đã chọn phương án này
-                  </span>
-                )}
+                <span className={`mt-3 h-7 inline-flex items-center text-xs bg-white text-rose-800 font-bold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
+                  myVote === 'disagree' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}>
+                  ✓ Đã chọn phương án này
+                </span>
               </button>
 
               {/* Nút KHÔNG CÓ Ý KIẾN */}
               <button
                 type="button"
                 onClick={() => handleVote('neutral')}
-                className={`flex flex-col items-center justify-center p-6 rounded-3xl transition-all shadow-lg active:scale-95 border-4 min-h-[140px] ${
+                className={`flex flex-col items-center justify-center p-5 rounded-3xl transition-colors duration-150 shadow-lg border-4 h-[210px] w-full ${
                   myVote === 'neutral'
-                    ? 'bg-amber-500 text-white border-amber-300 ring-4 ring-amber-200 shadow-amber-200 scale-[1.02]'
+                    ? 'bg-amber-500 text-white border-amber-200 ring-4 ring-amber-200/90 shadow-amber-200'
                     : 'bg-amber-400 hover:bg-amber-500 text-slate-900 border-transparent'
                 }`}
               >
-                <HelpCircle className="w-12 h-12 mb-2 stroke-[2.5]" />
-                <span className="text-xl md:text-2xl font-black uppercase tracking-wide">
+                <HelpCircle className="w-12 h-12 mb-2 stroke-[2.5] shrink-0" />
+                <span className="text-xl md:text-2xl font-black uppercase tracking-wide leading-tight">
                   KHÔNG Ý KIẾN
                 </span>
                 <span className="text-xs font-medium mt-1">
                   (Chưa có ý kiến)
                 </span>
-                {myVote === 'neutral' && (
-                  <span className="mt-2 text-xs bg-slate-900 text-white font-bold px-3 py-1 rounded-full shadow">
-                    ✓ Đã chọn phương án này
-                  </span>
-                )}
+                <span className={`mt-3 h-7 inline-flex items-center text-xs bg-slate-900 text-white font-bold px-3 rounded-full shadow transition-opacity duration-150 whitespace-nowrap ${
+                  myVote === 'neutral' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}>
+                  ✓ Đã chọn phương án này
+                </span>
               </button>
             </div>
 
-            {myVote && (
-              <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-3 text-center text-xs text-emerald-800 font-semibold animate-in fade-in">
+            {/* Giữ cố định khung thông báo xác nhận để click không làm nhảy 3 nút lên/xuống */}
+            <div className="min-h-[56px] flex items-center justify-center">
+              <div className={`w-full bg-emerald-50 border border-emerald-300 rounded-2xl p-3 text-center text-xs text-emerald-800 font-semibold transition-opacity duration-200 ${
+                myVote ? 'opacity-100' : 'opacity-0 pointer-events-none select-none'
+              }`}>
                 Đã ghi nhận phiếu biểu quyết thành công! Quý đại biểu có thể bấm chọn phương án khác trước khi hết thời gian đếm ngược.
               </div>
-            )}
+            </div>
           </div>
           )
         ) : (

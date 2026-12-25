@@ -73,6 +73,21 @@ export default function ScreenDisplay({ state }) {
     prevVotingStatusRef.current = votingStatus;
   }, [votingStatus, currentAgenda?.id, results?.agenda?.id, results?.is_passed]);
 
+  // Nhạc nền liên tục trên loa hội trường trong suốt thời gian biểu quyết
+  useEffect(() => {
+    if (votingStatus !== 'voting' || !effectiveSoundEnabled) {
+      sounds.stopVotingMusic();
+      return;
+    }
+    const startDelay = setTimeout(() => {
+      sounds.startVotingMusic(1.0);
+    }, 1200);
+    return () => {
+      clearTimeout(startDelay);
+      sounds.stopVotingMusic();
+    };
+  }, [votingStatus, effectiveSoundEnabled]);
+
   // Tiếng tíc nhắc 5 giây cuối trên loa hội trường
   useEffect(() => {
     if (
